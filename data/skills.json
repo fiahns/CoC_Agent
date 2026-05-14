@@ -1,0 +1,80 @@
+{
+    "combat": {
+        "name": "战斗技能",
+        "skills": {
+            "斗殴": {"base": 25, "description": "徒手格斗"},
+            "手枪": {"base": 20, "description": "手枪射击"},
+            "步枪/霰弹枪": {"base": 25, "description": "步枪或霰弹枪射击"},
+            "冲锋枪": {"base": 15, "description": "冲锋枪射击"},
+            "弓术": {"base": 15, "description": "弓箭射击"},
+            "链锯": {"base": 10, "description": "链锯使用"},
+            "鞭": {"base": 5, "description": "鞭子使用"},
+            "剑": {"base": 20, "description": "剑术"},
+            "矛": {"base": 20, "description": "矛术"},
+            "炮术": {"base": 1, "description": "火炮操作"}
+        }
+    },
+    "physical": {
+        "name": "身体技能",
+        "skills": {
+            "攀爬": {"base": 20, "description": "攀爬墙壁、树木等"},
+            "跳跃": {"base": 20, "description": "跳跃"},
+            "游泳": {"base": 20, "description": "游泳"},
+            "投掷": {"base": 20, "description": "投掷物品"},
+            "闪避": {"base": 0, "description": "DEX/2，闪避攻击"},
+            "汽车驾驶": {"base": 20, "description": "驾驶汽车"},
+            "骑术": {"base": 5, "description": "骑马"},
+            "潜水": {"base": 1, "description": "水下潜水"},
+            "生存": {"base": 10, "description": "野外生存"}
+        }
+    },
+    "mental": {
+        "name": "心智技能",
+        "skills": {
+            "侦查": {"base": 25, "description": "发现隐藏的细节"},
+            "聆听": {"base": 20, "description": "听觉感知"},
+            "图书馆使用": {"base": 20, "description": "在图书馆查找信息"},
+            "心理学": {"base": 10, "description": "读懂他人情绪和意图"},
+            "神秘学": {"base": 5, "description": "神秘学知识"},
+            "历史": {"base": 5, "description": "历史知识"},
+            "人类学": {"base": 1, "description": "人类学知识"},
+            "考古学": {"base": 1, "description": "考古学知识"},
+            "博物学": {"base": 10, "description": "自然科学知识"},
+            "法律": {"base": 5, "description": "法律知识"},
+            "医学": {"base": 1, "description": "医学知识"},
+            "估价": {"base": 5, "description": "物品估价"}
+        }
+    },
+    "social": {
+        "name": "社交技能",
+        "skills": {
+            "取悦": {"base": 15, "description": "让他人喜欢你"},
+            "话术": {"base": 5, "description": "用花言巧语说服他人"},
+            "说服": {"base": 10, "description": "理性说服他人"},
+            "恐吓": {"base": 15, "description": "威胁恐吓他人"},
+            "乔装": {"base": 5, "description": "伪装身份"},
+            "信用评级": {"base": 0, "description": "经济实力和社会地位"}
+        }
+    },
+    "technical": {
+        "name": "技术技能",
+        "skills": {
+            "急救": {"base": 30, "description": "紧急医疗处理"},
+            "电气维修": {"base": 10, "description": "修理电气设备"},
+            "机械维修": {"base": 10, "description": "修理机械设备"},
+            "锁匠": {"base": 1, "description": "开锁"},
+            "计算机使用": {"base": 5, "description": "使用计算机"},
+            "电子学": {"base": 1, "description": "电子设备知识"},
+            "操作重型机械": {"base": 1, "description": "操作重型机械"},
+            "会计": {"base": 5, "description": "会计和财务"},
+            "领航": {"base": 10, "description": "导航和定向"},
+            "追踪": {"base": 10, "description": "追踪目标"},
+            "妙手": {"base": 10, "description": "偷窃和扒手"},
+            "潜行": {"base": 20, "description": "悄悄移动"},
+            "爆破": {"base": 1, "description": "使用炸药"},
+            "读唇": {"base": 1, "description": "通过嘴唇动作理解语言"},
+            "催眠": {"base": 1, "description": "催眠术"},
+            "精神分析": {"base": 1, "description": "心理治疗"}
+        }
+    }
+}

@@ -1,0 +1,52 @@
+{
+    "occupations": [
+        {
+            "name": "私家侦探",
+            "credit_range": [5, 30],
+            "skill_points": {"edu_x2": true, "str_or_dex": true},
+            "occupation_skills": ["侦查", "法律", "图书馆使用", "心理学", "乔装", "锁匠", "妙手", "潜行", "手枪"]
+        },
+        {
+            "name": "记者",
+            "credit_range": [2, 30],
+            "skill_points": {"edu_x2": true, "pow_or_dex": true},
+            "occupation_skills": ["取悦", "话术", "图书馆使用", "侦查", "历史", "心理学", "计算机使用", "摄影"]
+        },
+        {
+            "name": "教授",
+            "credit_range": [20, 70],
+            "skill_points": {"edu_x2": true, "pow_or_app": true},
+            "occupation_skills": ["图书馆使用", "说服", "心理学", "历史", "人类学", "考古学", "博物学", "法律"]
+        },
+        {
+            "name": "医生",
+            "credit_range": [30, 80],
+            "skill_points": {"edu_x2": true, "pow_or_dex": true},
+            "occupation_skills": ["急救", "医学", "心理学", "生物学", "博物学", "说服", "图书馆使用", "侦查"]
+        },
+        {
+            "name": "警察",
+            "credit_range": [9, 30],
+            "skill_points": {"edu_x2": true, "str_or_dex": true},
+            "occupation_skills": ["斗殴", "手枪", "闪避", "侦查", "法律", "心理学", "恐吓", "汽车驾驶", "潜行"]
+        },
+        {
+            "name": "古董商",
+            "credit_range": [5, 50],
+            "skill_points": {"edu_x2": true, "pow_or_app": true},
+            "occupation_skills": ["估价", "历史", "图书馆使用", "神秘学", "说服", "取悦", "侦查", "考古学"]
+        },
+        {
+            "name": "作家",
+            "credit_range": [2, 30],
+            "skill_points": {"edu_x2": true, "pow_or_app": true},
+            "occupation_skills": ["图书馆使用", "心理学", "历史", "神秘学", "人类学", "说服", "取悦", "侦查"]
+        },
+        {
+            "name": "无业",
+            "credit_range": [0, 5],
+            "skill_points": {"edu_x2": true, "str_or_con": true},
+            "occupation_skills": ["斗殴", "闪避", "妙手", "潜行", "恐吓", "汽车驾驶", "生存", "攀爬"]
+        }
+    ]
+}

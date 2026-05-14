@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CoC跑团Agent</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+    <div id="app">
+        <!-- 顶部导航 -->
+        <header class="header">
+            <div class="logo">🐙 CoC跑团Agent</div>
+            <nav class="nav-buttons">
+                <button id="btn-new-session" class="nav-btn" title="新游戏">新游戏</button>
+                <button id="btn-save" class="nav-btn" title="存档">存档</button>
+                <button id="btn-load" class="nav-btn" title="读档">读档</button>
+                <button id="btn-character" class="nav-btn" title="角色卡">角色卡</button>
+                <button id="btn-dice" class="nav-btn" title="骰子">骰子</button>
+                <button id="btn-sound" class="nav-btn" title="音效开关">🔊</button>
+                <button id="btn-gm" class="nav-btn" title="GM控制台" style="color:var(--warning)">GM</button>
+            </nav>
+        </header>
+
+        <div class="main-layout">
+            <!-- 左侧角色卡面板 -->
+            <aside class="sidebar" id="sidebar">
+                <div class="character-panel" id="character-panel">
+                    <h3>调查员信息</h3>
+                    <div id="char-info" class="char-info">
+                        <p class="no-char">尚未创建角色</p>
+                    </div>
+                </div>
+                <div class="character-panel" id="inventory-panel">
+                    <h3>物品背包</h3>
+                    <div id="inventory-info" class="char-info">
+                        <p class="no-char">暂无物品</p>
+                    </div>
+                    <div class="inventory-add-row">
+                        <input type="text" id="inv-add-name" placeholder="物品名" class="inv-input">
+                        <input type="number" id="inv-add-qty" value="1" min="1" class="inv-input inv-qty">
+                        <button id="btn-inv-add" class="nav-btn inv-btn">+</button>
+                    </div>
+                </div>
+                <div class="character-panel" id="quest-panel">
+                    <h3>当前委托</h3>
+                    <div id="quest-info">
+                        <p class="no-char">暂无委托</p>
+                    </div>
+                </div>
+                <div class="character-panel" id="clues-panel">
+                    <h3>线索记录</h3>
+                    <div id="clues-info">
+                        <p class="no-char">暂无线索</p>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- 中间对话区域 -->
+            <main class="chat-area" style="position:relative">
+                <div class="chat-messages" id="chat-messages">
+                    <div class="welcome-message">
+                        <h2>欢迎来到克苏鲁的呼唤</h2>
+                        <p>点击"新游戏"开始你的调查之旅...</p>
+                    </div>
+                </div>
+                <div id="scroll-buttons" style="display:none">
+                    <button id="btn-scroll-top" class="scroll-btn" title="回到顶部">&uarr;</button>
+                    <span id="msg-counter" class="msg-counter"></span>
+                    <button id="btn-scroll-bottom" class="scroll-btn" title="回到底部">&darr;</button>
+                </div>
+                <div class="chat-input-area">
+                    <textarea id="chat-input" placeholder="描述你的行动... 或输入 /help 查看命令" rows="2"></textarea>
+                    <button id="btn-send" class="send-btn">发送</button>
+                </div>
+            </main>
+        </div>
+
+        <!-- 弹窗: 新游戏 -->
+        <div class="modal" id="modal-new-game">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>开始新游戏</h3>
+                    <button class="modal-close" data-modal="modal-new-game">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>选择模组</label>
+                        <select id="select-scenario">
+                            <option value="">自由模式（无预设模组）</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>选择角色</label>
+                        <select id="select-character">
+                            <option value="">无角色（先创建角色）</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <button id="btn-create-char-inline" class="secondary-btn">创建新角色</button>
+                    </div>
+                    <button id="btn-start-game" class="primary-btn">开始游戏</button>
+                    <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px">
+                        <button id="btn-toggle-generate" class="secondary-btn" style="width:100%">随机生成模组</button>
+                        <div id="generate-params" style="display:none;margin-top:12px">
+                            <div class="form-group">
+                                <label>主题</label>
+                                <select id="gen-theme">
+                                    <option value="恐怖">恐怖</option>
+                                    <option value="调查">调查</option>
+                                    <option value="冒险">冒险</option>
+                                    <option value="悬疑">悬疑</option>
+                                    <option value="超自然">超自然</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>时代</label>
+                                <select id="gen-era">
+                                    <option value="1920s">1920s 经典</option>
+                                    <option value="现代">现代</option>
+                                    <option value="维多利亚时代">维多利亚时代</option>
+                                    <option value="1990s">1990s</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>地点</label>
+                                <input type="text" id="gen-location" placeholder="如：波士顿、东京、南极科考站">
+                            </div>
+                            <div class="form-group">
+                                <label>难度</label>
+                                <select id="gen-difficulty">
+                                    <option value="入门">入门（新手友好）</option>
+                                    <option value="标准" selected>标准</option>
+                                    <option value="困难">困难（高死亡率）</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>补充描述（可选）</label>
+                                <input type="text" id="gen-description" placeholder="如：一艘远洋货轮上的神秘失踪事件">
+                            </div>
+                            <button id="btn-generate" class="primary-btn">生成模组</button>
+                            <p id="gen-status" style="color:var(--text-dim);font-size:12px;margin-top:8px;text-align:center"></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 弹窗: 角色创建 -->
+        <div class="modal" id="modal-create-char">
+            <div class="modal-content modal-wide">
+                <div class="modal-header">
+                    <h3>创建调查员</h3>
+                    <button class="modal-close" data-modal="modal-create-char">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="char-form-grid">
+                        <div class="form-group">
+                            <label>姓名</label>
+                            <input type="text" id="char-name" placeholder="角色姓名">
+                        </div>
+                        <div class="form-group">
+                            <label>年龄</label>
+                            <input type="number" id="char-age" value="25" min="15" max="90">
+                        </div>
+                        <div class="form-group">
+                            <label>性别</label>
+                            <input type="text" id="char-gender" placeholder="性别">
+                        </div>
+                        <div class="form-group">
+                            <label>职业</label>
+                            <input type="text" id="char-occupation" placeholder="职业">
+                        </div>
+                        <div class="form-group">
+                            <label>出生地</label>
+                            <input type="text" id="char-birthplace" placeholder="出生地">
+                        </div>
+                        <div class="form-group">
+                            <label>居住地</label>
+                            <input type="text" id="char-residence" placeholder="居住地">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>外貌描述</label>
+                        <textarea id="char-appearance" rows="2" placeholder="描述角色的外貌..."></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>背景故事</label>
+                        <textarea id="char-backstory" rows="3" placeholder="角色的背景故事..."></textarea>
+                    </div>
+
+                    <div class="ai-generate-section" style="margin-bottom:16px;padding:12px;background:var(--bg-dark);border:1px solid var(--border);border-radius:8px">
+                        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                            <span style="font-size:13px;color:var(--accent);font-weight:600">AI 生成角色</span>
+                            <span style="font-size:11px;color:var(--text-muted)">输入描述，自动生成完整角色卡</span>
+                        </div>
+                        <textarea id="ai-char-description" rows="3" style="width:100%;padding:8px 10px;background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:inherit;resize:vertical" placeholder="例如：一个1920年代的私家侦探，擅长格斗和侦查，性格愤世嫉俗，曾经当过警察..."></textarea>
+                        <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+                            <button id="btn-ai-generate" class="secondary-btn">AI 生成</button>
+                            <span id="ai-generate-status" style="font-size:12px;color:var(--text-dim)"></span>
+                        </div>
+                    </div>
+
+                    <h4>属性 <button id="btn-roll-attrs" class="secondary-btn small-btn">掷骰随机</button></h4>
+                    <div class="attrs-grid">
+                        <div class="attr-item">
+                            <label>力量 STR</label>
+                            <input type="number" id="attr-str" value="50" min="15" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>体质 CON</label>
+                            <input type="number" id="attr-con" value="50" min="15" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>体型 SIZ</label>
+                            <input type="number" id="attr-siz" value="50" min="40" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>敏捷 DEX</label>
+                            <input type="number" id="attr-dex" value="50" min="15" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>外貌 APP</label>
+                            <input type="number" id="attr-app" value="50" min="15" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>智力 INT</label>
+                            <input type="number" id="attr-int" value="50" min="40" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>意志 POW</label>
+                            <input type="number" id="attr-pow" value="50" min="15" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>教育 EDU</label>
+                            <input type="number" id="attr-edu" value="50" min="40" max="90">
+                        </div>
+                    </div>
+
+                    <div class="skills-section">
+                        <h4>
+                            技能
+                            <button id="btn-toggle-skills" class="secondary-btn small-btn">展开编辑</button>
+                        </h4>
+                        <div class="skills-import-area">
+                            <label>快速导入 (.st 格式)</label>
+                            <textarea id="skills-import" rows="3" placeholder="粘贴 .st 导出的字符串，如: .st Charles Ponzi-力量45str45敏捷70dex70..."></textarea>
+                            <button id="btn-import-st" class="secondary-btn small-btn" style="margin-top:6px">解析导入</button>
+                        </div>
+                        <div id="skills-editor" style="display:none">
+                            <div id="skills-grid" class="skills-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button id="btn-save-char" class="primary-btn">保存角色</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 弹窗: 存档 -->
+        <div class="modal" id="modal-save">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>存档</h3>
+                    <button class="modal-close" data-modal="modal-save">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>存档名称</label>
+                        <input type="text" id="save-name" placeholder="输入存档名称">
+                    </div>
+                    <button id="btn-confirm-save" class="primary-btn">保存</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 弹窗: 读档 -->
+        <div class="modal" id="modal-load">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>读档</h3>
+                    <button class="modal-close" data-modal="modal-load">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div id="save-list" class="save-list">
+                        <p>加载中...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 弹窗: 骰子 -->
+        <div class="modal" id="modal-dice">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>骰子</h3>
+                    <button class="modal-close" data-modal="modal-dice">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="dice-buttons">
+                        <button class="dice-btn" data-dice="1d100">d100</button>
+                        <button class="dice-btn" data-dice="1d20">d20</button>
+                        <button class="dice-btn" data-dice="1d10">d10</button>
+                        <button class="dice-btn" data-dice="1d6">d6</button>
+                        <button class="dice-btn" data-dice="2d6">2d6</button>
+                        <button class="dice-btn" data-dice="3d6">3d6</button>
+                    </div>
+                    <div class="form-group">
+                        <label>自定义骰点表达式</label>
+                        <input type="text" id="dice-expr" placeholder="例如: 2d6+3">
+                    </div>
+                    <button id="btn-roll-custom" class="primary-btn">掷骰</button>
+                    <div id="dice-result" class="dice-result"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 弹窗: GM控制台 -->
+        <div class="modal" id="modal-gm">
+            <div class="modal-content modal-wide">
+                <div class="modal-header">
+                    <h3>GM控制台</h3>
+                    <button class="modal-close" data-modal="modal-gm">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="gm-tabs" style="display:flex;gap:4px;margin-bottom:16px">
+                        <button class="secondary-btn gm-tab-btn active" data-tab="gm-char">角色状态</button>
+                        <button class="secondary-btn gm-tab-btn" data-tab="gm-game">游戏状态</button>
+                        <button class="secondary-btn gm-tab-btn" data-tab="gm-actions">快捷操作</button>
+                    </div>
+
+                    <!-- Tab 1: 角色状态 -->
+                    <div id="gm-char" class="gm-tab-content">
+                        <div class="char-form-grid">
+                            <div class="form-group">
+                                <label>HP</label>
+                                <div style="display:flex;gap:4px;align-items:center">
+                                    <input type="number" id="gm-hp" style="width:60px"> / <span id="gm-max-hp"></span>
+                                    <button class="secondary-btn small-btn" id="gm-heal-btn">满血</button>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>MP</label>
+                                <input type="number" id="gm-mp" style="width:60px"> / <span id="gm-max-mp"></span>
+                            </div>
+                            <div class="form-group">
+                                <label>SAN</label>
+                                <input type="number" id="gm-san" style="width:60px"> / <span id="gm-max-san"></span>
+                            </div>
+                            <div class="form-group">
+                                <label>LUCK</label>
+                                <input type="number" id="gm-luck" style="width:60px">
+                            </div>
+                        </div>
+                        <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-dim)">属性</h4>
+                        <div class="attrs-grid" id="gm-attrs-grid"></div>
+                        <h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-dim)">技能（仅显示值>0）</h4>
+                        <div id="gm-skills-grid" class="skills-grid" style="max-height:200px"></div>
+                        <div class="form-actions">
+                            <button id="gm-save-char" class="primary-btn">保存修改</button>
+                        </div>
+                    </div>
+
+                    <!-- Tab 2: 游戏状态 -->
+                    <div id="gm-game" class="gm-tab-content" style="display:none">
+                        <h4 style="margin:0 0 8px;font-size:13px;color:var(--text-dim)">对话统计</h4>
+                        <div id="gm-msg-stats" style="font-size:12px;color:var(--text-dim);margin-bottom:12px"></div>
+                        <h4 style="margin:0 0 8px;font-size:13px;color:var(--text-dim)">已发现线索</h4>
+                        <div id="gm-clues-list" style="margin-bottom:12px"></div>
+                        <h4 style="margin:0 0 8px;font-size:13px;color:var(--text-dim)">NPC状态</h4>
+                        <div id="gm-npcs-list"></div>
+                    </div>
+
+                    <!-- Tab 3: 快捷操作 -->
+                    <div id="gm-actions" class="gm-tab-content" style="display:none">
+                        <div class="form-group">
+                            <label>注入系统消息</label>
+                            <div style="display:flex;gap:4px">
+                                <input type="text" id="gm-inject-text" placeholder="输入要注入的消息...">
+                                <button class="secondary-btn" id="gm-inject-btn">注入</button>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>强制骰点（覆盖技能检定结果）</label>
+                            <div style="display:flex;gap:4px;flex-wrap:wrap">
+                                <input type="text" id="gm-force-skill" placeholder="技能名" style="width:100px">
+                                <select id="gm-force-result" style="width:120px">
+                                    <option value="critical">大成功</option>
+                                    <option value="extreme">极难成功</option>
+                                    <option value="hard">困难成功</option>
+                                    <option value="normal" selected>普通成功</option>
+                                    <option value="failure">失败</option>
+                                    <option value="fumble">大失败</option>
+                                </select>
+                                <button class="secondary-btn" id="gm-force-btn">执行</button>
+                            </div>
+                        </div>
+                        <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:12px">
+                            <button class="secondary-btn" id="gm-clear-msgs" style="color:var(--danger)">清空对话历史（保留系统提示）</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
