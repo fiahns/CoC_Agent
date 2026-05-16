@@ -153,6 +153,31 @@ def san_check_full(character: Character, san_loss_expr: str) -> dict:
     }
 
 
+def roll_san_check(character: Character, san_loss_expr: str) -> dict:
+    """
+    服务端执行理智检定：掷d100与当前SAN比较，判定成功/失败，计算损失。
+    返回完整检定结果。
+    """
+    loss_info = san_check_full(character, san_loss_expr)
+    roll = random.randint(1, 100)
+    passed = roll <= character.san
+    loss = loss_info["success_loss"] if passed else loss_info["fail_loss"]
+    result = apply_sanity_loss_full(character, loss)
+
+    return {
+        "passed": passed,
+        "roll": roll,
+        "san_value": character.san,
+        "success_loss": loss_info["success_loss"],
+        "fail_loss": loss_info["fail_loss"],
+        "actual_loss": result["actual_loss"],
+        "new_san": result["new_san"],
+        "max_san": result["max_san"],
+        "insanity": result["insanity"],
+        "insanity_detail": result["insanity_detail"],
+    }
+
+
 def apply_sanity_loss_full(character: Character, loss: int) -> dict:
     """
     扣除理智并检查疯狂触发。返回详细结果。

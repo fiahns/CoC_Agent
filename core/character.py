@@ -43,6 +43,7 @@ DEFAULT_SKILLS = {
     "追踪": 10, "潜水": 1, "爆破": 1, "读唇": 1, "催眠": 1,
     "炮术": 1, "斗殴": 25, "手枪": 20, "步枪/霰弹枪": 25, "冲锋枪": 15,
     "弓术": 15, "链锯": 10, "鞭": 5, "剑": 20, "矛": 20,
+    "摄影": 5, "生物学": 1, "母语": 0, "克苏鲁神话": 0, "动物驯养": 5,
 }
 
 
@@ -57,6 +58,22 @@ class Character:
     residence: str = ""
     appearance: str = ""
     backstory: str = ""
+
+    # 调查员背景表 (Investigator History)
+    beliefs: str = ""           # 信念/意识形态
+    significant_people: str = "" # 重要之人
+    meaningful_locations: str = "" # 意义非凡之地
+    treasured_possessions: str = "" # 珍贵之物
+    traits: str = ""            # 特质
+    phobias_manias: str = ""    # 恐惧症/狂躁症
+    injuries_scars: str = ""    # 伤疤/伤痕
+    arcane_tomes: str = ""      # 研读过的神秘学典籍
+    encounters_strange: str = "" # 与奇异存在的接触
+    fellow_investigators: str = "" # 同行调查员
+
+    # 经济
+    cash_on_hand: str = ""      # 手头现金
+    assets: str = ""            # 资产
 
     # 属性
     str_: int = 50  # 力量
@@ -93,6 +110,7 @@ class Character:
             self.skills[name] = CharacterSkill(name=name, base=base)
 
     def recalculate(self):
+        """重算max值，仅在当前值为0且max值也为0(新角色)时初始化当前值"""
         self.max_hp = (self.str_ + self.siz) // 10
         self.max_mp = self.pow // 5
         self.max_san = self.pow
@@ -183,9 +201,17 @@ class Character:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Character":
+        """从字典恢复角色，不触发__post_init__（避免HP=0被重置）"""
         skills_data = data.pop("skills", {})
         inventory_data = data.pop("inventory", [])
-        char = cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        char = cls.__new__(cls)
+        for k, v in data.items():
+            if k in cls.__dataclass_fields__:
+                setattr(char, k, v)
+        # 确保max值正确（但不修改当前HP/MP/SAN）
+        char.max_hp = (char.str_ + char.siz) // 10
+        char.max_mp = char.pow // 5
+        char.max_san = char.pow
         char.skills = {}
         for name, skill_data in skills_data.items():
             char.skills[name] = CharacterSkill(**skill_data)
@@ -199,9 +225,9 @@ class Character:
                 return
         self.inventory.append(InventoryItem(name=name, quantity=quantity, description=description, category=category))
 
-    def remove_item(self, name: str, quantity: int = 1) -> bool:
+    def remove_item(self, name: str, quantity: int = 1, category: str = None) -> bool:
         for item in self.inventory:
-            if item.name == name:
+            if item.name == name and (category is None or item.category == category):
                 item.quantity -= quantity
                 if item.quantity <= 0:
                     self.inventory.remove(item)
@@ -223,14 +249,64 @@ class Character:
                 lines.append(f"  {item.name}{qty}{desc}")
         return "\n".join(lines)
 
+    def get_derived_stats(self) -> dict:
+        """计算派生属性(DB/体格/移动力)"""
+        total = self.str_ + self.siz
+        # DB
+        if total <= 64: db_str = "-2"
+        elif total <= 84: db_str = "-1"
+        elif total <= 124: db_str = "0"
+        elif total <= 164: db_str = "+1d4"
+        elif total <= 204: db_str = "+1d6"
+        else: db_str = f"+{(total - 205) // 80 + 2}d6"
+        # Build
+        if total <= 64: build = -2
+        elif total <= 84: build = -1
+        elif total <= 124: build = 0
+        elif total <= 164: build = 1
+        elif total <= 204: build = 2
+        else: build = ((total - 205) // 80) + 3
+        # Move
+        if self.dex > self.str_ and self.dex > self.siz: move = 9
+        elif self.str_ > self.dex and self.siz > self.dex: move = 7
+        else: move = 8
+        if self.age >= 40: move -= 1
+        return {"db": db_str, "build": build, "move": move, "dodge": self.dex // 2}
+
     def get_status_summary(self) -> str:
+        derived = self.get_derived_stats()
+        db_str = derived["db"]
+        build = derived["build"]
+        move = derived["move"]
         summary = (
-            f"【{self.name}】 {self.occupation}\n"
+            f"【{self.name}】 {self.occupation} | {self.age}岁 {self.gender}\n"
+            f"出身: {self.birthplace} | 居住地: {self.residence}\n"
             f"HP: {self.hp}/{self.max_hp} | MP: {self.mp}/{self.max_mp} | "
             f"SAN: {self.san}/{self.max_san} | LUCK: {self.luck}\n"
             f"STR:{self.str_} CON:{self.con} SIZ:{self.siz} DEX:{self.dex} "
-            f"APP:{self.app} INT:{self.int_} POW:{self.pow} EDU:{self.edu}"
+            f"APP:{self.app} INT:{self.int_} POW:{self.pow} EDU:{self.edu}\n"
+            f"DB:{db_str} 体格:{build} 移动力:{move} 闪避:{self.get_dodge_value()}"
         )
+        # 背景信息
+        bg_parts = []
+        if self.appearance: bg_parts.append(f"外貌: {self.appearance}")
+        if self.beliefs: bg_parts.append(f"信念: {self.beliefs}")
+        if self.significant_people: bg_parts.append(f"重要之人: {self.significant_people}")
+        if self.meaningful_locations: bg_parts.append(f"意义非凡之地: {self.meaningful_locations}")
+        if self.treasured_possessions: bg_parts.append(f"珍贵之物: {self.treasured_possessions}")
+        if self.traits: bg_parts.append(f"特质: {self.traits}")
+        if self.phobias_manias: bg_parts.append(f"恐惧/狂躁: {self.phobias_manias}")
+        if self.injuries_scars: bg_parts.append(f"伤疤: {self.injuries_scars}")
+        if self.arcane_tomes: bg_parts.append(f"神秘学典籍: {self.arcane_tomes}")
+        if self.encounters_strange: bg_parts.append(f"奇异接触: {self.encounters_strange}")
+        if self.fellow_investigators: bg_parts.append(f"同行调查员: {self.fellow_investigators}")
+        if self.backstory: bg_parts.append(f"背景: {self.backstory}")
+        if bg_parts:
+            summary += "\n\n--- 调查员背景 ---\n" + "\n".join(bg_parts)
+        if self.cash_on_hand or self.assets:
+            summary += "\n\n--- 经济 ---"
+            if self.cash_on_hand: summary += f"\n现金: {self.cash_on_hand}"
+            if self.assets: summary += f"\n资产: {self.assets}"
         if self.inventory:
             summary += f"\n\n--- 携带物品 ---\n{self.get_inventory_summary()}"
         return summary

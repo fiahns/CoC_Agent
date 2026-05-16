@@ -122,6 +122,21 @@ CHAR_GENERATE_PROMPT = """你是克苏鲁的呼唤(CoC)第7版角色生成器。
 根据职业和信用评级生成初始装备。类别：武器/防具/工具/文献/消耗品/其他
 包含：日常随身物品、职业相关工具、可能的武器、现金和值钱物品
 
+## 调查员背景表（CoC 7版标准）
+生成以下背景信息，每项1-2句话，要具体、有故事感：
+- beliefs: 信念/意识形态（角色信奉什么）
+- significant_people: 重要之人（对角色最重要的人是谁）
+- meaningful_locations: 意义非凡之地（对角色有特殊意义的地方）
+- treasured_possessions: 珍贵之物（角色最珍视的物品）
+- traits: 特质（性格特点、习惯、口头禅）
+- phobias_manias: 恐惧症/狂躁症（角色已有的恐惧或执念）
+- injuries_scars: 伤疤/伤痕（身体或心理上的伤痕）
+- arcane_tomes: 神秘学典籍（研读过的禁忌书籍，没有则空字符串）
+- encounters_strange: 与奇异存在的接触（与超自然的遭遇，没有则空字符串）
+- fellow_investigators: 同行调查员（其他调查员同伴，没有则空字符串）
+- cash_on_hand: 手头现金（如"$50"）
+- assets: 资产（房产、投资等）
+
 ## 输出JSON格式
 {
     "name": "角色姓名",
@@ -132,6 +147,18 @@ CHAR_GENERATE_PROMPT = """你是克苏鲁的呼唤(CoC)第7版角色生成器。
     "residence": "居住地",
     "appearance": "外貌描写（2-3句）",
     "backstory": "背景故事（2-4段）",
+    "beliefs": "信念",
+    "significant_people": "重要之人",
+    "meaningful_locations": "意义非凡之地",
+    "treasured_possessions": "珍贵之物",
+    "traits": "特质",
+    "phobias_manias": "恐惧/狂躁",
+    "injuries_scars": "伤疤",
+    "arcane_tomes": "",
+    "encounters_strange": "",
+    "fellow_investigators": "",
+    "cash_on_hand": "$50",
+    "assets": "",
     "str_": 50,
     "con": 50,
     "siz": 50,
@@ -187,8 +214,14 @@ def _validate_generated_character(data: dict) -> dict:
     data["inventory"] = validated_items
 
     # 确保所有字段存在
-    for field in ("gender", "occupation", "birthplace", "residence", "appearance", "backstory"):
-        data.setdefault(field, "")
+    text_fields = (
+        "gender", "occupation", "birthplace", "residence", "appearance", "backstory",
+        "beliefs", "significant_people", "meaningful_locations", "treasured_possessions",
+        "traits", "phobias_manias", "injuries_scars", "arcane_tomes",
+        "encounters_strange", "fellow_investigators", "cash_on_hand", "assets",
+    )
+    for f in text_fields:
+        data.setdefault(f, "")
 
     return data
 
@@ -467,8 +500,6 @@ async def api_send_message(request: Request):
                 etype = event["type"]
                 if etype == "text":
                     yield f"data: {json.dumps({'content': event['content']}, ensure_ascii=False)}\n\n"
-                elif etype == "active_check":
-                    yield f"data: {json.dumps({'tool': 'active_check', 'skill': event.get('skill', ''), 'skill_value': event.get('skill_value', 0), 'reason': event.get('reason', ''), 'bonus_dice': event.get('bonus_dice', 0), 'penalty_dice': event.get('penalty_dice', 0)}, ensure_ascii=False)}\n\n"
                 else:
                     sse_data = {"tool": etype}
                     for k, v in event.items():
@@ -527,6 +558,8 @@ async def api_load_session(request: Request):
     character = None
     if session_data["character_id"]:
         character = await load_character(session_data["character_id"])
+    if character:
+        keeper.set_character(character)
 
     return {
         "session": session_data,
@@ -696,22 +729,38 @@ async def api_command(request: Request):
             f"  {s.name}: {s.total}" for s in sorted(character.skills.values(), key=lambda x: x.total, reverse=True)
             if s.total > 0
         )
+        derived = character.get_derived_stats()
         detail = (
             f"=== {character.name} ===\n"
             f"{character.occupation} · {character.age}岁 · {character.gender}\n"
             f"出生地: {character.birthplace} | 居住地: {character.residence}\n\n"
             f"--- 属性 ---\n"
             f"STR:{character.str_} CON:{character.con} SIZ:{character.siz} DEX:{character.dex}\n"
-            f"APP:{character.app} INT:{character.int_} POW:{character.pow} EDU:{character.edu}\n\n"
+            f"APP:{character.app} INT:{character.int_} POW:{character.pow} EDU:{character.edu}\n"
+            f"DB:{derived['db']} 体格:{derived['build']} 移动力:{derived['move']} 闪避:{derived['dodge']}\n\n"
             f"--- 状态 ---\n"
             f"HP: {character.hp}/{character.max_hp} | MP: {character.mp}/{character.max_mp}\n"
             f"SAN: {character.san}/{character.max_san} | LUCK: {character.luck}\n\n"
             f"--- 技能 (基础值>0) ---\n{skills_text}"
         )
-        if character.appearance:
-            detail += f"\n\n--- 外貌 ---\n{character.appearance}"
-        if character.backstory:
-            detail += f"\n\n--- 背景 ---\n{character.backstory}"
+        # 背景信息
+        bg_fields = [
+            ("外貌", character.appearance), ("信念", character.beliefs),
+            ("重要之人", character.significant_people), ("意义非凡之地", character.meaningful_locations),
+            ("珍贵之物", character.treasured_possessions), ("特质", character.traits),
+            ("恐惧/狂躁", character.phobias_manias), ("伤疤", character.injuries_scars),
+            ("神秘学典籍", character.arcane_tomes), ("奇异接触", character.encounters_strange),
+            ("同行调查员", character.fellow_investigators), ("背景故事", character.backstory),
+        ]
+        bg_lines = [f"{label}: {val}" for label, val in bg_fields if val]
+        if bg_lines:
+            detail += "\n\n--- 调查员背景 ---\n" + "\n".join(bg_lines)
+        if character.cash_on_hand or character.assets:
+            detail += "\n\n--- 经济 ---"
+            if character.cash_on_hand:
+                detail += f"\n现金: {character.cash_on_hand}"
+            if character.assets:
+                detail += f"\n资产: {character.assets}"
         return {"ok": True, "type": "char", "detail": detail}
 
     elif cmd == "skill":
@@ -737,8 +786,10 @@ async def api_command(request: Request):
         if not args:
             return {"ok": False, "error": "用法: /clue <线索内容>"}
         clue_text = " ".join(args)
-        keeper.add_clue(clue_text)
-        return {"ok": True, "type": "info", "detail": f"线索已记录: {clue_text}"}
+        added = keeper.add_clue(clue_text)
+        if added:
+            return {"ok": True, "type": "info", "detail": f"线索已记录: {clue_text}"}
+        return {"ok": True, "type": "info", "detail": f"线索已存在: {clue_text}"}
 
     elif cmd == "npc":
         # /npc - 查看NPC状态
@@ -754,7 +805,7 @@ async def api_command(request: Request):
         # /clues - 查看已发现线索
         if not keeper.discovered_clues:
             return {"ok": True, "type": "info", "detail": "暂无线索记录"}
-        lines = [f"  {i+1}. {c}" for i, c in enumerate(keeper.discovered_clues)]
+        lines = [f"  [{i}] {c}" for i, c in enumerate(keeper.discovered_clues)]
         detail = "=== 已发现线索 ===\n" + "\n".join(lines)
         return {"ok": True, "type": "info", "detail": detail}
 
@@ -858,6 +909,23 @@ async def api_command(request: Request):
         if keeper.remove_clue(idx):
             return {"ok": True, "type": "info", "detail": f"已删除线索 #{args[0]}"}
         return {"ok": False, "error": f"线索编号无效: {args[0]}"}
+
+    elif cmd == "editclue":
+        if len(args) < 2: return {"ok": False, "error": "用法: /editclue <编号> <新内容>（编号从1开始）"}
+        idx = int(args[0]) - 1
+        new_text = " ".join(args[1:])
+        if keeper.update_clue(idx, new_text):
+            return {"ok": True, "type": "info", "detail": f"线索 #{args[0]} 已更新: {new_text}"}
+        return {"ok": False, "error": f"线索编号无效: {args[0]}"}
+
+    elif cmd == "complete":
+        if not args: return {"ok": False, "error": "用法: /complete <编号>（从1开始）"}
+        idx = int(args[0]) - 1
+        if 0 <= idx < len(keeper.objectives):
+            obj_text = keeper.objectives[idx]["text"]
+            keeper.update_objectives("complete", [obj_text])
+            return {"ok": True, "type": "info", "detail": f"已标记完成: {obj_text}"}
+        return {"ok": False, "error": f"委托编号无效: {args[0]}"}
 
     elif cmd == "debug":
         summary = keeper.get_debug_summary()

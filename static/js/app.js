@@ -109,7 +109,7 @@ document.querySelectorAll('.modal-close').forEach(btn => {
 // Close modal on backdrop click
 document.querySelectorAll('.modal').forEach(modal => {
     modal.addEventListener('click', (e) => {
-        if (e.target === modal) modal.classList.remove('active');
+        if (e.target === modal) closeModal(modal.id);
     });
 });
 
@@ -242,13 +242,16 @@ async function sendMessage() {
         const decoder = new TextDecoder();
         let fullText = '';
         let renderCount = 0;
+        let lineBuffer = '';
 
         while (true) {
             const { done, value } = await reader.read();
             if (done) break;
 
             const chunk = decoder.decode(value, { stream: true });
-            const lines = chunk.split('\n');
+            lineBuffer += chunk;
+            const lines = lineBuffer.split('\n');
+            lineBuffer = lines.pop(); // 保留最后一个可能不完整的行
 
             for (const line of lines) {
                 if (!line.startsWith('data: ')) continue;
@@ -316,16 +319,20 @@ async function sendMessage() {
                         if (currentCharacter) updateCharacterPanel();
                     }
 
-                    if (data.tool === 'clue_found') {
+                    if (data.tool === 'clue_update') {
                         SoundManager.play('notify');
-                        addToolNotify(`<span class="notify-label">线索</span>${data.clue}`, 'clue');
+                        const clueActionLabels = {add:'新线索', update:'线索更新', delete:'线索删除'};
+                        const clueLabel = clueActionLabels[data.action] || '线索';
+                        const clueText = data.action === 'delete' ? `#${(data.index||0)+1}` : data.clue;
+                        addToolNotify(`<span class="notify-label">${clueLabel}</span>${clueText}`, 'clue');
                         updateCluesPanel();
                     }
 
                     if (data.tool === 'objective_update') {
                         SoundManager.play('notify');
-                        const actionLabel = {add:'新目标', remove:'完成', set:'更新'}[data.action] || data.action;
-                        addToolNotify(`<span class="notify-label">${actionLabel}</span>${data.objectives.join('、')}`, 'objective');
+                        const actionLabel = {add:'新目标', remove:'移除', set:'更新', complete:'已完成', update:'目标更新'}[data.action] || data.action;
+                        const objTexts = data.objectives.map(o => typeof o === 'string' ? o : o.text);
+                        addToolNotify(`<span class="notify-label">${actionLabel}</span>${objTexts.join('、')}`, 'objective');
                         updateQuestPanel();
                     }
 
@@ -391,6 +398,7 @@ const COMMANDS = {
     db:     { usage: '/db',                 desc: '查看伤害加值/体格/移动' },
     clue:   { usage: '/clue <内容>',         desc: '记录一条线索' },
     clues:  { usage: '/clues',              desc: '查看已发现的线索' },
+    editclue:{ usage: '/editclue <编号> <内容>', desc: '修改指定线索' },
     npc:    { usage: '/npc',                desc: '查看NPC状态' },
     scenario:{ usage: '/scenario',          desc: '查看当前模组信息' },
     save:   { usage: '/save [存档名]',       desc: '快速存档' },
@@ -405,6 +413,7 @@ const COMMANDS = {
     heal:   { usage: '/heal',               desc: '[GM] HP/MP/SAN全回复' },
     insanity:{ usage: '/insanity',          desc: '[GM] 触发临时疯狂' },
     rmclue: { usage: '/rmclue <编号>',       desc: '[GM] 删除线索' },
+    complete:{ usage: '/complete <编号>',    desc: '[GM] 标记委托完成' },
     debug:  { usage: '/debug',              desc: '[GM] 查看调试信息' },
     inject: { usage: '/inject <消息>',       desc: '[GM] 注入系统消息' },
     log:    { usage: '/log [行数]',          desc: '[GM] 查看运行日志' },
@@ -425,9 +434,6 @@ async function handleCommand(text) {
         chatMessages.innerHTML = '';
         addMessage('聊天记录已清空', 'system');
         return;
-    }
-    if (cmd === 'char' && !args.length) {
-        return cmdCharView();
     }
     if (cmd === 'save') {
         return cmdSave(args);
@@ -517,19 +523,37 @@ function cmdCharView() {
     const text = [
         `=== ${c.name} ===`,
         `${c.occupation} · ${c.age}岁 · ${c.gender || '未设定'}`,
+        c.birthplace ? `出身: ${c.birthplace}` : '',
+        c.residence ? `居住地: ${c.residence}` : '',
         '',
         '--- 属性 ---',
         `STR:${c.str_} CON:${c.con} SIZ:${c.siz} DEX:${c.dex}`,
         `APP:${c.app} INT:${c.int_} POW:${c.pow} EDU:${c.edu}`,
+        `DB:${calcDB(c.str_+c.siz)} 体格:${calcBuild(c.str_+c.siz)} 移动力:${calcMove(c.dex,c.str_,c.siz,c.age)} 闪避:${Math.floor(c.dex/2)}`,
         '',
         '--- 状态 ---',
         `HP: ${c.hp}/${c.max_hp}  MP: ${c.mp}/${c.max_mp}`,
         `SAN: ${c.san}/${c.max_san}  LUCK: ${c.luck}`,
-        '',
-        '--- 技能 ---',
-        skills || '  (无)',
     ];
-    addMessage(text.join('\n'), 'system');
+    // 背景信息
+    const bgFields = [
+        ['外貌', c.appearance], ['信念', c.beliefs], ['重要之人', c.significant_people],
+        ['意义非凡之地', c.meaningful_locations], ['珍贵之物', c.treasured_possessions],
+        ['特质', c.traits], ['恐惧/狂躁', c.phobias_manias], ['伤疤', c.injuries_scars],
+        ['神秘学典籍', c.arcane_tomes], ['奇异接触', c.encounters_strange],
+        ['同行调查员', c.fellow_investigators],
+    ].filter(([,v]) => v);
+    if (bgFields.length > 0) {
+        text.push('', '--- 调查员背景 ---');
+        bgFields.forEach(([label, val]) => text.push(`${label}: ${val}`));
+    }
+    if (c.cash_on_hand || c.assets) {
+        text.push('', '--- 经济 ---');
+        if (c.cash_on_hand) text.push(`现金: ${c.cash_on_hand}`);
+        if (c.assets) text.push(`资产: ${c.assets}`);
+    }
+    text.push('', '--- 技能 ---', skills || '  (无)');
+    addMessage(text.join('\n').replace(/\n\n\n+/g, '\n\n'), 'system');
 }
 
 async function cmdSave(args) {
@@ -673,6 +697,7 @@ document.getElementById('btn-roll-attrs').addEventListener('click', async () => 
         document.getElementById('attr-int').value = data.int_;
         document.getElementById('attr-pow').value = data.pow;
         document.getElementById('attr-edu').value = data.edu;
+        document.getElementById('attr-luck').value = data.luck || 50;
     } catch (e) {}
 });
 
@@ -707,6 +732,18 @@ document.getElementById('btn-ai-generate').addEventListener('click', async () =>
         document.getElementById('char-residence').value = c.residence || '';
         document.getElementById('char-appearance').value = c.appearance || '';
         document.getElementById('char-backstory').value = c.backstory || '';
+        document.getElementById('char-beliefs').value = c.beliefs || '';
+        document.getElementById('char-significant-people').value = c.significant_people || '';
+        document.getElementById('char-meaningful-locations').value = c.meaningful_locations || '';
+        document.getElementById('char-treasured-possessions').value = c.treasured_possessions || '';
+        document.getElementById('char-traits').value = c.traits || '';
+        document.getElementById('char-phobias-manias').value = c.phobias_manias || '';
+        document.getElementById('char-injuries-scars').value = c.injuries_scars || '';
+        document.getElementById('char-arcane-tomes').value = c.arcane_tomes || '';
+        document.getElementById('char-encounters-strange').value = c.encounters_strange || '';
+        document.getElementById('char-fellow-investigators').value = c.fellow_investigators || '';
+        document.getElementById('char-cash').value = c.cash_on_hand || '';
+        document.getElementById('char-assets').value = c.assets || '';
 
         // Fill attributes
         document.getElementById('attr-str').value = c.str_;
@@ -717,6 +754,7 @@ document.getElementById('btn-ai-generate').addEventListener('click', async () =>
         document.getElementById('attr-int').value = c.int_;
         document.getElementById('attr-pow').value = c.pow;
         document.getElementById('attr-edu').value = c.edu;
+        document.getElementById('attr-luck').value = c.luck || 50;
 
         // Fill skills
         initSkillsEditor(c.skills);
@@ -752,6 +790,7 @@ const DEFAULT_SKILLS = {
     "追踪": 10, "潜水": 1, "爆破": 1, "读唇": 1, "催眠": 1,
     "炮术": 1, "斗殴": 25, "手枪": 20, "步枪/霰弹枪": 25, "冲锋枪": 15,
     "弓术": 15, "链锯": 10, "鞭": 5, "剑": 20, "矛": 20,
+    "摄影": 5, "生物学": 1, "母语": 0, "克苏鲁神话": 0, "动物驯养": 5,
 };
 
 let skillsEditorData = {};
@@ -946,6 +985,18 @@ document.getElementById('btn-save-char').addEventListener('click', async () => {
         residence: document.getElementById('char-residence').value,
         appearance: document.getElementById('char-appearance').value,
         backstory: document.getElementById('char-backstory').value,
+        beliefs: document.getElementById('char-beliefs').value,
+        significant_people: document.getElementById('char-significant-people').value,
+        meaningful_locations: document.getElementById('char-meaningful-locations').value,
+        treasured_possessions: document.getElementById('char-treasured-possessions').value,
+        traits: document.getElementById('char-traits').value,
+        phobias_manias: document.getElementById('char-phobias-manias').value,
+        injuries_scars: document.getElementById('char-injuries-scars').value,
+        arcane_tomes: document.getElementById('char-arcane-tomes').value,
+        encounters_strange: document.getElementById('char-encounters-strange').value,
+        fellow_investigators: document.getElementById('char-fellow-investigators').value,
+        cash_on_hand: document.getElementById('char-cash').value,
+        assets: document.getElementById('char-assets').value,
         str_: parseInt(document.getElementById('attr-str').value) || 50,
         con: parseInt(document.getElementById('attr-con').value) || 50,
         siz: parseInt(document.getElementById('attr-siz').value) || 50,
@@ -954,25 +1005,31 @@ document.getElementById('btn-save-char').addEventListener('click', async () => {
         int_: parseInt(document.getElementById('attr-int').value) || 50,
         pow: parseInt(document.getElementById('attr-pow').value) || 50,
         edu: parseInt(document.getElementById('attr-edu').value) || 50,
+        luck: parseInt(document.getElementById('attr-luck').value) || 50,
         skills: skills,
         inventory: currentCharacter?.inventory || [],
     };
 
     try {
-        const response = await fetch('/api/characters', {
-            method: 'POST',
+        const existingId = currentCharacter?.id;
+        const url = existingId ? `/api/characters/${existingId}` : '/api/characters';
+        const method = existingId ? 'PUT' : 'POST';
+        const response = await fetch(url, {
+            method,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(charData),
         });
         const data = await response.json();
         currentCharacter = data.character;
-        currentCharacter.id = data.id;
+        currentCharacter.id = data.id || existingId;
         updateCharacterPanel();
         closeModal('modal-create-char');
 
         // Update character select if new game modal is open
         await loadCharacterSelect();
-        document.getElementById('select-character').value = data.id;
+        if (currentCharacter.id) {
+            document.getElementById('select-character').value = currentCharacter.id;
+        }
     } catch (error) {
         alert('保存角色失败: ' + error.message);
     }
@@ -989,6 +1046,18 @@ document.getElementById('btn-character').addEventListener('click', () => {
         document.getElementById('char-residence').value = currentCharacter.residence || '';
         document.getElementById('char-appearance').value = currentCharacter.appearance || '';
         document.getElementById('char-backstory').value = currentCharacter.backstory || '';
+        document.getElementById('char-beliefs').value = currentCharacter.beliefs || '';
+        document.getElementById('char-significant-people').value = currentCharacter.significant_people || '';
+        document.getElementById('char-meaningful-locations').value = currentCharacter.meaningful_locations || '';
+        document.getElementById('char-treasured-possessions').value = currentCharacter.treasured_possessions || '';
+        document.getElementById('char-traits').value = currentCharacter.traits || '';
+        document.getElementById('char-phobias-manias').value = currentCharacter.phobias_manias || '';
+        document.getElementById('char-injuries-scars').value = currentCharacter.injuries_scars || '';
+        document.getElementById('char-arcane-tomes').value = currentCharacter.arcane_tomes || '';
+        document.getElementById('char-encounters-strange').value = currentCharacter.encounters_strange || '';
+        document.getElementById('char-fellow-investigators').value = currentCharacter.fellow_investigators || '';
+        document.getElementById('char-cash').value = currentCharacter.cash_on_hand || '';
+        document.getElementById('char-assets').value = currentCharacter.assets || '';
         document.getElementById('attr-str').value = currentCharacter.str_;
         document.getElementById('attr-con').value = currentCharacter.con;
         document.getElementById('attr-siz').value = currentCharacter.siz;
@@ -997,6 +1066,7 @@ document.getElementById('btn-character').addEventListener('click', () => {
         document.getElementById('attr-int').value = currentCharacter.int_;
         document.getElementById('attr-pow').value = currentCharacter.pow;
         document.getElementById('attr-edu').value = currentCharacter.edu;
+        document.getElementById('attr-luck').value = currentCharacter.luck || 50;
         initSkillsEditor(currentCharacter.skills);
     } else {
         initSkillsEditor(null);
@@ -1006,6 +1076,35 @@ document.getElementById('btn-character').addEventListener('click', () => {
     document.getElementById('btn-toggle-skills').textContent = '展开编辑';
     document.getElementById('skills-import').value = '';
 });
+
+// ========== Derived Stat Calculations ==========
+
+function calcDB(total) {
+    if (total <= 64) return '-2';
+    if (total <= 84) return '-1';
+    if (total <= 124) return '0';
+    if (total <= 164) return '+1d4';
+    if (total <= 204) return '+1d6';
+    return '+' + (Math.floor((total - 205) / 80) + 2) + 'd6';
+}
+
+function calcBuild(total) {
+    if (total <= 64) return -2;
+    if (total <= 84) return -1;
+    if (total <= 124) return 0;
+    if (total <= 164) return 1;
+    if (total <= 204) return 2;
+    return Math.floor((total - 205) / 80) + 3;
+}
+
+function calcMove(dex, str, siz, age) {
+    let move;
+    if (dex > str && dex > siz) move = 9;
+    else if (str > dex && siz > dex) move = 7;
+    else move = 8;
+    if (age >= 40) move--;
+    return move;
+}
 
 // ========== Character Panel ==========
 
@@ -1053,6 +1152,12 @@ function updateCharacterPanel() {
             <div class="attr-mini-item"><span class="attr-mini-label">EDU</span><span>${c.edu}</span></div>
             <div class="attr-mini-item"><span class="attr-mini-label">LUCK</span><span>${c.luck}</span></div>
         </div>
+        <div class="attrs-mini" style="border-top:1px solid var(--border);padding-top:6px;margin-top:4px">
+            <div class="attr-mini-item"><span class="attr-mini-label">DB</span><span>${calcDB(c.str_ + c.siz)}</span></div>
+            <div class="attr-mini-item"><span class="attr-mini-label">体格</span><span>${calcBuild(c.str_ + c.siz)}</span></div>
+            <div class="attr-mini-item"><span class="attr-mini-label">移动力</span><span>${calcMove(c.dex, c.str_, c.siz, c.age)}</span></div>
+            <div class="attr-mini-item"><span class="attr-mini-label">闪避</span><span>${Math.floor(c.dex / 2)}</span></div>
+        </div>
     `;
     updateInventoryPanel();
     updateQuestPanel();
@@ -1069,9 +1174,12 @@ async function updateQuestPanel() {
         const data = await response.json();
 
         if (data.objectives && data.objectives.length > 0) {
-            container.innerHTML = data.objectives.map(obj =>
-                `<div class="quest-item">${obj}</div>`
-            ).join('');
+            container.innerHTML = data.objectives.map((obj, i) => {
+                const text = typeof obj === 'string' ? obj : obj.text;
+                const completed = typeof obj === 'object' && obj.completed;
+                const cls = completed ? 'quest-item completed' : 'quest-item';
+                return `<div class="${cls}">${text}</div>`;
+            }).join('');
         } else {
             container.innerHTML = '<p class="no-char">暂无委托</p>';
         }
@@ -1159,6 +1267,12 @@ document.getElementById('inv-add-name').addEventListener('keydown', (e) => {
         document.getElementById('btn-inv-add').click();
     }
 });
+document.getElementById('inv-add-qty').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('btn-inv-add').click();
+    }
+});
 
 // ========== Save/Load ==========
 
@@ -1226,6 +1340,8 @@ async function loadSaveList() {
                     if (data.character) {
                         currentCharacter = data.character;
                         updateCharacterPanel();
+                    } else {
+                        addMessage('存档未包含角色数据', 'system');
                     }
                     // Restore chat from messages
                     chatMessages.innerHTML = '';

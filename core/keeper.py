@@ -3,7 +3,7 @@ import logging
 from core.llm import chat_completion, chat_stream
 from core.character import Character
 from core.dice import skill_check_with_detail, parse_dice_expression, coc_skill_check, CheckResult
-from core.rules import apply_sanity_loss_full, san_check_full, recover_sanity, resolve_attack, get_damage_bonus
+from core.rules import apply_sanity_loss_full, san_check_full, roll_san_check, recover_sanity, resolve_attack, get_damage_bonus
 
 logger = logging.getLogger("coc.keeper")
 
@@ -38,21 +38,26 @@ bonus_dice和penalty_dice用于调整难度（精细行动给奖励骰，仓促�
 当调查员遭遇恐怖、令人不安或超自然事物时调用。amount为损失量，如"1"或"1d4"。损失>=5会触发临时疯狂效果表（d10随机效果）。
 
 ### request_san_check — 理智检定
-当调查员遭遇神话生物或不可名状之物时，先进行理智检定，再根据结果扣除理智。
+当调查员遭遇神话生物或不可名状之物时调用。系统自动掷d100判定成功/失败，再根据结果扣除理智。
 - san_loss: 格式为"成功损失/失败损失"，如"1/1d6"
-- passed: 你判断检定是否成功（d100 <= 当前SAN则成功）
+- 系统自动比较d100骰值与当前SAN，骰值<=SAN为成功
 - 损失>=5会触发临时疯狂（随机效果：失忆、恐慌逃跑、歇斯底里、暴力爆发等10种效果）
 - SAN降到0触发永久疯狂
 
 ### update_objectives — 更新调查目标
 当揭示新线索、更新调查目标、NPC给出新信息时调用。
 - action "add": 追加新目标
-- action "remove": 移除已完成的目标
+- action "remove": 移除目标（从列表中删除）
 - action "set": 覆盖全部目标（用于重大剧情转折）
+- action "complete": 标记目标为已完成（保留但显示划线），objectives传目标原文本
+- action "update": 修改指定目标的文本内容，需传index参数，objectives传新文本
 - 仅在目标实际变化时调用
 
-### discover_clue — 记录线索
-当玩家发现新线索时调用。线索应简洁明确，一句话概括。
+### discover_clue — 管理线索
+管理线索记录。
+- action "add": 记录新线索，线索应简洁明确，一句话概括
+- action "update": 补充或修改已有线索，需传index参数指定要修改的线索
+- action "delete": 删除线索，需传index参数
 
 ### update_npc — 更新NPC状态
 当NPC的态度、位置、或其他状态发生变化时调用。
@@ -192,15 +197,14 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "request_san_check",
-            "description": "请求理智检定。先进行理智检定判断成功/失败，然后根据结果扣除理智。loss格式: 'success_loss/fail_loss'，如'1/1d6'。损失>=5会触发临时疯狂效果表。",
+            "description": "请求理智检定。系统自动掷d100判定成功/失败，再根据结果扣除理智。loss格式: 'success_loss/fail_loss'，如'1/1d6'。损失>=5会触发临时疯狂效果表。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "san_loss": {"type": "string", "description": "理智损失格式，如'1/1d6'或'1d3/1d6'"},
-                    "description": {"type": "string", "description": "遭遇描述，如'看到深潜者'"},
-                    "passed": {"type": "boolean", "description": "理智检定是否成功（由你判断）"}
+                    "description": {"type": "string", "description": "遭遇描述，如'看到深潜者'"}
                 },
-                "required": ["san_loss", "passed"]
+                "required": ["san_loss"]
             }
         }
     },
@@ -212,8 +216,9 @@ TOOLS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["add", "remove", "set"], "description": "操作类型"},
-                    "objectives": {"type": "array", "items": {"type": "string"}, "description": "目标列表"}
+                    "action": {"type": "string", "enum": ["add", "remove", "set", "complete", "update"], "description": "操作类型。add=追加, remove=移除, set=覆盖全部, complete=标记完成(保留但划线), update=修改指定目标文本"},
+                    "objectives": {"type": "array", "items": {"type": "string"}, "description": "目标列表。complete/update时传目标原文本"},
+                    "index": {"type": "integer", "description": "update操作时必填，目标在列表中的位置(从0开始)"}
                 },
                 "required": ["action", "objectives"]
             }
@@ -223,13 +228,15 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "discover_clue",
-            "description": "记录新发现的线索。当玩家发现新信息、证据或重要细节时调用。",
+            "description": "管理线索记录。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "clue": {"type": "string", "description": "线索内容，一句话概括"}
+                    "action": {"type": "string", "enum": ["add", "update", "delete"], "description": "操作类型。add=记录新线索, update=补充/修改已有线索, delete=删除线索"},
+                    "clue": {"type": "string", "description": "线索内容。add/update时必填"},
+                    "index": {"type": "integer", "description": "线索编号(从0开始)。update/delete时必填，对应线索列表中的位置"}
                 },
-                "required": ["clue"]
+                "required": ["action"]
             }
         }
     },
@@ -424,7 +431,7 @@ class KeeperAgent:
         self.scenario_context: str = ""
         self.discovered_clues: list[str] = []
         self.npc_states: dict[str, dict] = {}
-        self.objectives: list[str] = []
+        self.objectives: list[dict] = []
 
     def set_character(self, character: Character):
         self.character = character
@@ -445,10 +452,14 @@ class KeeperAgent:
             parts.append(f"\n## 当前模组背景\n{self.scenario_context}")
 
         if self.objectives:
-            parts.append("\n## 当前目标\n" + "\n".join(f"- {o}" for o in self.objectives))
+            obj_lines = []
+            for i, o in enumerate(self.objectives):
+                mark = "~~已完成~~ " if o.get("completed") else ""
+                obj_lines.append(f"- {mark}{o['text']}")
+            parts.append("\n## 当前目标\n" + "\n".join(obj_lines))
 
         if self.discovered_clues:
-            parts.append("\n## 已发现线索\n" + "\n".join(f"- {c}" for c in self.discovered_clues))
+            parts.append("\n## 已发现线索\n" + "\n".join(f"- [{i}] {c}" for i, c in enumerate(self.discovered_clues)))
 
         if self.npc_states:
             parts.append("\n## NPC状态")
@@ -530,25 +541,23 @@ class KeeperAgent:
 
         elif tool_name == "request_san_check":
             san_loss_expr = arguments["san_loss"]
-            passed = arguments["passed"]
             description = arguments.get("description", "")
             if self.character:
                 try:
-                    loss_info = san_check_full(self.character, san_loss_expr)
-                    loss = loss_info["success_loss"] if passed else loss_info["fail_loss"]
-                    result = apply_sanity_loss_full(self.character, loss)
+                    result = roll_san_check(self.character, san_loss_expr)
 
-                    check_result = "成功" if passed else "失败"
-                    detail = f"理智检定: {check_result}，SAN -{result['actual_loss']}，当前: {result['new_san']}/{result['max_san']}"
+                    check_result = "成功" if result["passed"] else "失败"
+                    detail = f"理智检定: d100={result['roll']} (SAN:{result['san_value']}) → {check_result}，SAN -{result['actual_loss']}，当前: {result['new_san']}/{result['max_san']}"
                     if result["insanity_detail"]:
                         detail += f"\n{result['insanity_detail']}"
 
                     return {
                         "ok": True,
                         "san_loss": san_loss_expr,
-                        "passed": passed,
-                        "success_loss": loss_info["success_loss"],
-                        "fail_loss": loss_info["fail_loss"],
+                        "passed": result["passed"],
+                        "roll": result["roll"],
+                        "success_loss": result["success_loss"],
+                        "fail_loss": result["fail_loss"],
                         "actual_loss": result["actual_loss"],
                         "new_san": result["new_san"],
                         "max_san": result["max_san"],
@@ -564,13 +573,24 @@ class KeeperAgent:
         elif tool_name == "update_objectives":
             action = arguments["action"]
             objectives = arguments["objectives"]
-            self.update_objectives(action, objectives)
-            return {"ok": True, "action": action, "objectives": objectives}
+            index = arguments.get("index")
+            self.update_objectives(action, objectives, index)
+            return {"ok": True, "action": action, "objectives": objectives, "index": index}
 
         elif tool_name == "discover_clue":
-            clue = arguments["clue"]
-            self.add_clue(clue)
-            return {"ok": True, "clue": clue}
+            action = arguments["action"]
+            clue = arguments.get("clue", "")
+            index = arguments.get("index")
+            if action == "add":
+                self.add_clue(clue)
+                return {"ok": True, "action": "add", "clue": clue}
+            elif action == "update" and index is not None:
+                ok = self.update_clue(index, clue)
+                return {"ok": ok, "action": "update", "clue": clue, "index": index}
+            elif action == "delete" and index is not None:
+                ok = self.remove_clue(index)
+                return {"ok": ok, "action": "delete", "index": index}
+            return {"ok": False, "error": "参数不完整"}
 
         elif tool_name == "update_npc":
             name = arguments["name"]
@@ -917,39 +937,6 @@ class KeeperAgent:
         logger.info("start_session complete, reply length=%d, tools_called=%d", len(reply), len(tool_calls or []))
         return reply
 
-    async def send_message(self, user_input: str) -> str:
-        self.messages.append({"role": "user", "content": user_input})
-        self._trim_messages()
-        self._refresh_system_prompt()
-
-        response = await chat_completion(self.messages, temperature=0.85, tools=TOOLS)
-        msg = response.choices[0].message
-        reply = msg.content or ""
-        tool_calls = self._extract_tool_calls(msg)
-
-        assistant_msg = {"role": "assistant", "content": reply, "tool_calls": tool_calls or None}
-        if hasattr(response, "_reasoning_content") and response._reasoning_content:
-            assistant_msg["reasoning_content"] = response._reasoning_content
-
-        if tool_calls:
-            self.messages.append(assistant_msg)
-            for tc in tool_calls:
-                tool_name = tc["function"]["name"]
-                args = json.loads(tc["function"]["arguments"])
-                result = self._execute_tool(tool_name, args)
-                self.messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(result, ensure_ascii=False)})
-            followup = await chat_completion(self.messages, temperature=0.85, tools=TOOLS)
-            followup_msg = followup.choices[0].message
-            reply += (followup_msg.content or "")
-            followup_assistant = {"role": "assistant", "content": followup_msg.content or ""}
-            if hasattr(followup, "_reasoning_content") and followup._reasoning_content:
-                followup_assistant["reasoning_content"] = followup._reasoning_content
-            self.messages.append(followup_assistant)
-        else:
-            self.messages.append(assistant_msg)
-
-        return reply
-
     async def send_message_stream(self, user_input: str):
         self.messages.append({"role": "user", "content": user_input})
         self._trim_messages()
@@ -1030,10 +1017,10 @@ class KeeperAgent:
                     yield {"type": "stat_change", **result}
 
                 elif tc["function"]["name"] == "discover_clue" and result.get("ok"):
-                    yield {"type": "clue_found", "clue": result["clue"]}
+                    yield {"type": "clue_update", "action": result["action"], "clue": result.get("clue", ""), "index": result.get("index")}
 
                 elif tc["function"]["name"] == "update_objectives" and result.get("ok"):
-                    yield {"type": "objective_update", "action": result["action"], "objectives": result["objectives"]}
+                    yield {"type": "objective_update", "action": result["action"], "objectives": result["objectives"], "index": result.get("index")}
 
                 elif tc["function"]["name"] == "combat_round" and result.get("ok"):
                     yield {"type": "combat", **result}
@@ -1102,9 +1089,17 @@ class KeeperAgent:
             "character_name": self.character.name if self.character else None,
         }
 
-    def add_clue(self, clue: str):
+    def add_clue(self, clue: str) -> bool:
         if clue not in self.discovered_clues:
             self.discovered_clues.append(clue)
+            return True
+        return False
+
+    def update_clue(self, index: int, new_text: str) -> bool:
+        if 0 <= index < len(self.discovered_clues):
+            self.discovered_clues[index] = new_text
+            return True
+        return False
 
     def update_npc(self, name: str, state: dict):
         self.npc_states[name] = state
@@ -1123,14 +1118,30 @@ class KeeperAgent:
         self.discovered_clues = state.get("discovered_clues", [])
         self.npc_states = state.get("npc_states", {})
         self.scenario_context = state.get("scenario_context", "")
-        self.objectives = state.get("objectives", [])
+        raw_objectives = state.get("objectives", [])
+        # 兼容旧格式: list[str] -> list[dict]
+        self.objectives = []
+        for o in raw_objectives:
+            if isinstance(o, dict):
+                self.objectives.append(o)
+            else:
+                self.objectives.append({"text": str(o), "completed": False})
 
-    def update_objectives(self, action: str, new_objectives: list[str]):
+    def update_objectives(self, action: str, new_objectives: list[str], index: int | None = None):
         if action == "set":
-            self.objectives = list(new_objectives)
+            self.objectives = [{"text": o, "completed": False} for o in new_objectives]
         elif action == "add":
+            existing_texts = [o["text"] for o in self.objectives]
             for obj in new_objectives:
-                if obj not in self.objectives:
-                    self.objectives.append(obj)
+                if obj not in existing_texts:
+                    self.objectives.append({"text": obj, "completed": False})
         elif action == "remove":
-            self.objectives = [o for o in self.objectives if o not in new_objectives]
+            remove_set = set(new_objectives)
+            self.objectives = [o for o in self.objectives if o["text"] not in remove_set]
+        elif action == "complete":
+            for obj_text in new_objectives:
+                for o in self.objectives:
+                    if o["text"] == obj_text:
+                        o["completed"] = True
+        elif action == "update" and index is not None and 0 <= index < len(self.objectives):
+            self.objectives[index]["text"] = new_objectives[0] if new_objectives else self.objectives[index]["text"]

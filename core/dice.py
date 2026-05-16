@@ -50,11 +50,11 @@ def roll_d6() -> int:
 
 def parse_dice_expression(expr: str) -> DiceResult:
     expr = expr.strip().lower()
-    match = re.match(r"(\d+)d(\d+)([+-]\d+)?", expr)
+    match = re.match(r"(\d*)d(\d+)([+-]\d+)?", expr)
     if not match:
         raise ValueError(f"Invalid dice expression: {expr}")
 
-    num_dice = int(match.group(1))
+    num_dice = int(match.group(1)) if match.group(1) else 1
     sides = int(match.group(2))
     modifier = int(match.group(3)) if match.group(3) else 0
 

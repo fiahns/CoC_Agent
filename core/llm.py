@@ -2,6 +2,8 @@ import logging
 from openai import AsyncOpenAI
 from config import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
+LLM_TIMEOUT = 60.0
+
 logger = logging.getLogger("coc.llm")
 
 _client: AsyncOpenAI | None = None
@@ -13,6 +15,7 @@ def get_client() -> AsyncOpenAI:
         _client = AsyncOpenAI(
             api_key=DEEPSEEK_API_KEY,
             base_url=DEEPSEEK_BASE_URL,
+            timeout=LLM_TIMEOUT,
         )
     return _client
 

@@ -185,6 +185,64 @@
                         <label>外貌描述</label>
                         <textarea id="char-appearance" rows="2" placeholder="描述角色的外貌..."></textarea>
                     </div>
+
+                    <details class="backstory-section" style="margin-bottom:12px">
+                        <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--accent);margin-bottom:8px">调查员背景表 (点击展开)</summary>
+                        <div class="backstory-grid">
+                            <div class="form-group">
+                                <label>信念/意识形态</label>
+                                <textarea id="char-beliefs" rows="1" placeholder="角色信奉的理念、信条..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>重要之人</label>
+                                <textarea id="char-significant-people" rows="1" placeholder="对角色最重要的人..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>意义非凡之地</label>
+                                <textarea id="char-meaningful-locations" rows="1" placeholder="对角色有特殊意义的地方..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>珍贵之物</label>
+                                <textarea id="char-treasured-possessions" rows="1" placeholder="角色最珍视的物品..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>特质</label>
+                                <textarea id="char-traits" rows="1" placeholder="性格特点、习惯、口头禅..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>恐惧症/狂躁症</label>
+                                <textarea id="char-phobias-manias" rows="1" placeholder="角色已有的恐惧或执念..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>伤疤/伤痕</label>
+                                <textarea id="char-injuries-scars" rows="1" placeholder="身体或心理上的伤痕..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>神秘学典籍</label>
+                                <textarea id="char-arcane-tomes" rows="1" placeholder="研读过的禁忌书籍..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>与奇异存在的接触</label>
+                                <textarea id="char-encounters-strange" rows="1" placeholder="与神话生物或超自然现象的遭遇..."></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label>同行调查员</label>
+                                <textarea id="char-fellow-investigators" rows="1" placeholder="其他调查员同伴..."></textarea>
+                            </div>
+                        </div>
+                    </details>
+
+                    <div class="char-form-grid" style="margin-bottom:12px">
+                        <div class="form-group">
+                            <label>手头现金</label>
+                            <input type="text" id="char-cash" placeholder="如: $50">
+                        </div>
+                        <div class="form-group">
+                            <label>资产</label>
+                            <input type="text" id="char-assets" placeholder="房产、投资等">
+                        </div>
+                    </div>
+
                     <div class="form-group">
                         <label>背景故事</label>
                         <textarea id="char-backstory" rows="3" placeholder="角色的背景故事..."></textarea>
@@ -235,6 +293,10 @@
                         <div class="attr-item">
                             <label>教育 EDU</label>
                             <input type="number" id="attr-edu" value="50" min="40" max="90">
+                        </div>
+                        <div class="attr-item">
+                            <label>幸运 LUCK</label>
+                            <input type="number" id="attr-luck" value="50" min="15" max="90">
                         </div>
                     </div>
 

@@ -560,6 +560,26 @@ body {
     gap: 12px;
 }
 
+.backstory-section summary {
+    padding: 8px 0;
+    user-select: none;
+}
+
+.backstory-section summary:hover {
+    color: var(--text);
+}
+
+.backstory-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.backstory-grid .form-group textarea {
+    min-height: 32px;
+    font-size: 12px;
+}
+
 .attrs-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -859,6 +879,13 @@ body {
     color: var(--accent);
     border-left: 3px solid var(--accent-dim);
     line-height: 1.4;
+}
+
+.quest-item.completed {
+    text-decoration: line-through;
+    color: var(--text-muted);
+    border-left-color: var(--success);
+    opacity: 0.6;
 }
 
 /* Clues Panel */
@@ -1268,7 +1295,8 @@ body {
         grid-template-columns: repeat(2, 1fr);
     }
 
-    .char-form-grid {
+    .char-form-grid,
+    .backstory-grid {
         grid-template-columns: 1fr;
     }
 
