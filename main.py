@@ -31,12 +31,19 @@ from core.rules import (skill_check, attack_check, san_check, apply_damage, appl
                          get_damage_bonus, get_build, get_move_rate, opposed_check,
                          san_check_full, apply_sanity_loss_full, recover_sanity,
                          attempt_skill_improvement, apply_age_modifiers, get_dodge_value)
-from modules.loader import load_scenario, list_scenarios, save_scenario
+from modules.loader import load_scenario, list_scenarios, save_scenario, delete_scenario, migrate_legacy_scenarios
+from modules.repository import ModuleRepository
+from modules.repository import entities_from_structured
+from modules.text_importer import chunk_text, extract_entities_rule_based
+from modules.pdf_importer import extract_pdf_text_from_base64
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    migrated = migrate_legacy_scenarios()
+    if migrated:
+        logger.info("Migrated %d legacy scenarios into module packages", migrated)
     yield
 
 
@@ -108,11 +115,11 @@ CHAR_GENERATE_PROMPT = """你是克苏鲁的呼唤(CoC)第7版角色生成器。
 - LUCK(幸运): 3d6×5，范围15-90
 - 属性值应反映角色特点（如侦探DEX和INT偏高，拳击手STR和CON偏高）
 
-## 技能点分配
+## 技能点分配（必填，至少列出15个技能）
 - 职业技能点：根据职业选择合适的属性公式（如学者EDU×4，侦探EDU×2+DEX×2，运动员STR×2+DEX×2）
 - 个人兴趣技能点：INT×2
 - 技能值=基础值+分配的点数，总值不超过99
-- 只列出总值超过基础值的技能
+- 列出所有分配了点数的技能（总值>基础值的），至少15个
 
 ## 基础技能列表（技能名:基础值）
 会计:5, 人类学:1, 估价:5, 考古学:1, 取悦:15, 攀爬:20, 计算机使用:5, 信用评级:0, 乔装:5, 汽车驾驶:20, 电气维修:10, 电子学:1, 话术:5, 急救:30, 历史:5, 恐吓:15, 跳跃:20, 法律:5, 图书馆使用:20, 聆听:20, 锁匠:1, 机械维修:10, 医学:1, 博物学:10, 领航:10, 神秘学:5, 操作重型机械:1, 说服:10, 精神分析:1, 心理学:10, 骑术:5, 妙手:10, 侦查:25, 潜行:20, 生存:10, 游泳:20, 投掷:20, 追踪:10, 潜水:1, 爆破:1, 读唇:1, 催眠:1, 炮术:1, 斗殴:25, 手枪:20, 步枪/霰弹枪:25, 冲锋枪:15, 弓术:15, 链锯:10, 鞭:5, 剑:20, 矛:20
@@ -168,7 +175,7 @@ CHAR_GENERATE_PROMPT = """你是克苏鲁的呼唤(CoC)第7版角色生成器。
     "pow": 50,
     "edu": 50,
     "luck": 50,
-    "skills": {"技能名": 总值},
+    "skills": {"侦查": 55, "聆听": 45, "心理学": 40, "图书馆使用": 40, "话术": 35, "法律": 30, "乔装": 25, "潜行": 30, "闪避": 40, "手枪": 30, "急救": 40, "汽车驾驶": 30, "母语": 60},
     "inventory": [{"name": "物品名", "quantity": 1, "description": "描述", "category": "类别"}]
 }"""
 
@@ -194,11 +201,30 @@ def _validate_generated_character(data: dict) -> dict:
     raw_skills = data.get("skills", {})
     validated_skills = {}
     for skill_name, total in raw_skills.items():
-        total = int(total)
+        if isinstance(total, dict):
+            total = int(total.get("value", total.get("base", 0)))
+        else:
+            total = int(total)
         base = DEFAULT_SKILLS.get(skill_name, 0)
         total = max(base, min(99, total))
         occupation = max(0, total - base)
         validated_skills[skill_name] = {"base": base, "occupation": occupation, "interest": 0}
+    # If skills empty or too few, fill with defaults
+    if len(validated_skills) < 5:
+        occupation = data.get("occupation", "")
+        edu = int(data.get("edu", 50))
+        int_ = int(data.get("int_", 50))
+        dex = int(data.get("dex", 50))
+        # Common defaults based on typical occupation
+        defaults = {
+            "侦查": 45, "聆听": 40, "图书馆使用": 35, "闪避": dex // 2,
+            "急救": 40, "潜行": 30, "心理学": 30, "母语": edu,
+            "话术": 30, "汽车驾驶": 30, "手枪": 25, "斗殴": 30,
+        }
+        for k, v in defaults.items():
+            base = DEFAULT_SKILLS.get(k, 0)
+            v = max(base, min(99, v))
+            validated_skills[k] = {"base": base, "occupation": max(0, v - base), "interest": 0}
     data["skills"] = validated_skills
 
     # 物品校验
@@ -259,8 +285,10 @@ async def api_generate_character(request: Request):
 
         return {"character": character.to_dict()}
     except json.JSONDecodeError as e:
-        return JSONResponse({"error": f"AI返回的数据格式无效，请重试"}, status_code=500)
+        logger.warning("Character generate JSON parse error: %s", e)
+        return JSONResponse({"error": "AI返回的数据格式无效，请重试"}, status_code=500)
     except Exception as e:
+        logger.error("Character generate failed: %s", e, exc_info=True)
         return JSONResponse({"error": f"生成失败: {str(e)}"}, status_code=500)
 
 
@@ -314,6 +342,174 @@ async def api_get_scenario(scenario_id: str):
         "npcs": [{"name": n.name, "description": n.description} for n in scenario.npcs],
         "scenes": [{"name": s.name, "description": s.description} for s in scenario.scenes],
     }
+
+
+@app.post("/api/modules/import-text")
+async def api_import_text_module(request: Request):
+    data = await request.json()
+    name = data.get("name", "").strip()
+    source_text = data.get("source_text", "").strip()
+    era = data.get("era", "1920s")
+    language = data.get("language", "zh")
+    if not name:
+        return JSONResponse({"error": "模组名称不能为空"}, status_code=400)
+    if not source_text:
+        return JSONResponse({"error": "模组文本不能为空"}, status_code=400)
+
+    repo = ModuleRepository()
+    manifest = repo.create_text_module(name, source_text, era=era, language=language)
+    chunks = repo.read_chunks(manifest["id"])
+    entities = repo.read_json(manifest["id"], "entities.json", {})
+    review = repo.read_json(manifest["id"], "review.json", {})
+    return {"ok": True, "module": manifest, "chunk_count": len(chunks), "entities": entities, "review": review}
+
+
+@app.post("/api/modules/extract-pdf")
+async def api_extract_pdf_module_text(request: Request):
+    data = await request.json()
+    pdf_base64 = data.get("pdf_base64", "")
+    if not pdf_base64:
+        return JSONResponse({"error": "PDF内容不能为空"}, status_code=400)
+    try:
+        text = extract_pdf_text_from_base64(pdf_base64)
+    except Exception as e:
+        return JSONResponse({"error": f"PDF文字提取失败: {str(e)}"}, status_code=400)
+    if not text:
+        return JSONResponse({"error": "未能从PDF中提取文字；扫描版PDF暂不支持OCR"}, status_code=400)
+    return {"ok": True, "source_text": text, "char_count": len(text)}
+
+
+@app.post("/api/modules/import-pdf")
+async def api_import_pdf_module(request: Request):
+    data = await request.json()
+    name = data.get("name", "").strip()
+    era = data.get("era", "1920s")
+    language = data.get("language", "zh")
+    pdf_base64 = data.get("pdf_base64", "")
+    if not name:
+        return JSONResponse({"error": "模组名称不能为空"}, status_code=400)
+    if not pdf_base64:
+        return JSONResponse({"error": "PDF内容不能为空"}, status_code=400)
+    try:
+        source_text = extract_pdf_text_from_base64(pdf_base64)
+    except Exception as e:
+        return JSONResponse({"error": f"PDF文字提取失败: {str(e)}"}, status_code=400)
+    if not source_text:
+        return JSONResponse({"error": "未能从PDF中提取文字；扫描版PDF暂不支持OCR"}, status_code=400)
+
+    repo = ModuleRepository()
+    manifest = repo.create_text_module(name, source_text, era=era, language=language)
+    chunks = repo.read_chunks(manifest["id"])
+    entities = repo.read_json(manifest["id"], "entities.json", {})
+    review = repo.read_json(manifest["id"], "review.json", {})
+    return {"ok": True, "module": manifest, "chunk_count": len(chunks), "entities": entities, "review": review}
+
+
+@app.get("/api/modules")
+async def api_list_modules():
+    return list_scenarios()
+
+
+@app.get("/api/modules/{module_id}")
+async def api_get_module(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "模组不存在"}, status_code=404)
+    return {
+        "manifest": repo.read_json(module_id, "manifest.json", {}),
+        "structured": repo.read_json(module_id, "structured.json", {}),
+        "entities": repo.read_json(module_id, "entities.json", {}),
+        "review": repo.read_json(module_id, "review.json", {}),
+        "chunk_count": len(repo.read_chunks(module_id)),
+    }
+
+
+@app.delete("/api/modules/{module_id}")
+async def api_delete_module(module_id: str):
+    ok = delete_scenario(module_id)
+    if ok:
+        return {"ok": True}
+    return JSONResponse({"error": "模组不存在"}, status_code=404)
+
+
+@app.get("/api/modules/{module_id}/source")
+async def api_get_module_source(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "文本模组不存在"}, status_code=404)
+    return {"module_id": module_id, "source_text": repo.read_source(module_id)}
+
+
+@app.get("/api/modules/{module_id}/entities")
+async def api_get_module_entities(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "文本模组不存在"}, status_code=404)
+    return {
+        "module_id": module_id,
+        "manifest": repo.read_json(module_id, "manifest.json", {}),
+        "structured": repo.read_json(module_id, "structured.json", {}),
+        "entities": repo.read_json(module_id, "entities.json", {}),
+        "chunks": repo.read_chunks(module_id),
+    }
+
+
+@app.get("/api/modules/{module_id}/structured")
+async def api_get_module_structured(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "文本模组不存在"}, status_code=404)
+    return {"module_id": module_id, "structured": repo.read_json(module_id, "structured.json", {})}
+
+
+@app.post("/api/modules/{module_id}/reindex")
+async def api_reindex_text_module(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "文本模组不存在"}, status_code=404)
+    source_text = repo.read_source(module_id)
+    chunks = chunk_text(source_text)
+    structured = repo.read_json(module_id, "structured.json", {}) or {}
+    entities = entities_from_structured(structured)
+    if not any(entities.values()):
+        entities = extract_entities_rule_based(chunks)
+    repo.write_chunks(module_id, chunks)
+    repo.write_json(module_id, "entities.json", entities)
+    review = repo.review(module_id)
+    return {"ok": True, "chunk_count": len(chunks), "entities": entities, "review": review}
+
+
+@app.get("/api/modules/{module_id}/review")
+async def api_get_module_review(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "模组不存在"}, status_code=404)
+    review = repo.read_json(module_id, "review.json", {}) or repo.review(module_id)
+    return {"module_id": module_id, "review": review}
+
+
+@app.post("/api/modules/{module_id}/review")
+async def api_refresh_module_review(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "模组不存在"}, status_code=404)
+    return {"ok": True, "review": repo.review(module_id)}
+
+
+@app.post("/api/modules/{module_id}/apply-review-fixes")
+async def api_apply_module_review_fixes(module_id: str):
+    repo = ModuleRepository()
+    if not repo.exists(module_id):
+        return JSONResponse({"error": "模组不存在"}, status_code=404)
+    return {"ok": True, "review": repo.apply_review_fixes(module_id)}
+
+
+@app.delete("/api/scenarios/{scenario_id}")
+async def api_delete_scenario(scenario_id: str):
+    ok = delete_scenario(scenario_id)
+    if ok:
+        return {"ok": True}
+    return JSONResponse({"error": "模组不存在"}, status_code=404)
 
 
 @app.post("/api/scenarios/generate")
@@ -390,7 +586,7 @@ async def api_generate_scenario(request: Request):
             {"role": "system", "content": "你是一个专业的CoC模组生成器，只输出JSON格式的模组数据。"},
             {"role": "user", "content": gen_prompt},
         ]
-        response = await chat_completion(messages, temperature=0.9, max_tokens=4096)
+        response = await chat_completion(messages, temperature=0.9, max_tokens=4096, timeout=180.0)
         raw = response.choices[0].message.content.strip()
 
         # Extract JSON from response (handle markdown code blocks)
@@ -403,11 +599,19 @@ async def api_generate_scenario(request: Request):
                 raw = brace_match.group(0)
 
         scenario_data = json.loads(raw)
-        scenario_id = save_scenario(scenario_data)
-        return {"id": scenario_id, "name": scenario_data.get("name", ""), "summary": scenario_data.get("summary", "")}
+        scenario_data["source_kind"] = "ai_generated"
+        manifest = ModuleRepository().create_structured_module(
+            scenario_data,
+            source_kind="ai_generated",
+            generator={"model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"), "prompt_version": "scenario_gen_v2"},
+        )
+        review = ModuleRepository().read_json(manifest["id"], "review.json", {})
+        return {"id": manifest["id"], "name": manifest.get("name", ""), "summary": manifest.get("summary", ""), "review": review}
     except json.JSONDecodeError as e:
+        logger.warning("Scenario generate JSON parse error: %s", e)
         return JSONResponse({"error": f"LLM返回的JSON格式无效: {str(e)}"}, status_code=500)
     except Exception as e:
+        logger.error("Scenario generate failed: %s", e, exc_info=True)
         return JSONResponse({"error": f"生成失败: {str(e)}"}, status_code=500)
 
 
@@ -423,6 +627,9 @@ async def api_gm_state():
         "clues": keeper.discovered_clues,
         "npc_states": keeper.npc_states,
         "scenario_loaded": bool(keeper.scenario_context),
+        "module_id": keeper.module_id,
+        "combat": keeper.combat.to_dict(),
+        "event_log": keeper.event_log.to_list()[-100:],
     }
 
 
@@ -476,6 +683,13 @@ async def api_start_session(request: Request):
         if scenario:
             scenario_context = scenario.to_context_string()
             keeper.set_scenario(scenario_context)
+            if ModuleRepository().exists(scenario_id):
+                repo = ModuleRepository()
+                keeper.set_module_runtime(scenario_id)
+                structured = repo.read_json(scenario_id, "structured.json", {}) or {}
+                initial_objectives = structured.get("initial_objectives") or []
+                if initial_objectives:
+                    keeper.update_objectives("add", [str(obj) for obj in initial_objectives if str(obj).strip()])
 
     reply = await keeper.start_session(scenario_name=scenario_id or "")
 
@@ -517,6 +731,20 @@ async def api_send_message(request: Request):
 @app.get("/api/session/state")
 async def api_get_session_state():
     return keeper.get_state()
+
+
+@app.get("/api/combat/state")
+async def api_get_combat_state():
+    return keeper.combat.to_dict()
+
+
+@app.post("/api/combat/end")
+async def api_end_combat(request: Request):
+    data = await request.json()
+    reason = data.get("reason", "")
+    keeper.combat.end(reason)
+    keeper.event_log.append("combat.ended", {"reason": reason})
+    return {"ok": True, "combat": keeper.combat.to_dict()}
 
 
 @app.post("/api/session/dice-result")
@@ -608,6 +836,59 @@ async def api_skill_check(request: Request):
         "extreme_value": result.extreme_value,
         "detail": result.detail,
     }
+
+
+# ========== 配置 API ==========
+
+ENV_PATH = os.path.join(os.path.dirname(__file__), ".env")
+
+CONFIG_FIELDS = {
+    "DEEPSEEK_API_KEY": "DeepSeek API Key",
+    "ENABLE_ACTION_SUGGESTIONS": "Action suggestions",
+    "DEEPSEEK_BASE_URL": "API 地址",
+    "DEEPSEEK_MODEL": "模型名称",
+}
+
+
+@app.get("/api/config")
+async def api_get_config():
+    values = {}
+    for key in CONFIG_FIELDS:
+        values[key] = os.getenv(key, "")
+    return values
+
+
+@app.post("/api/config")
+async def api_save_config(request: Request):
+    data = await request.json()
+    # Read existing .env
+    lines = []
+    if os.path.exists(ENV_PATH):
+        with open(ENV_PATH, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    # Update or add keys
+    existing_keys = set()
+    new_lines = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            k = stripped.split("=", 1)[0].strip()
+            if k in data:
+                new_lines.append(f"{k}={data[k]}\n")
+                existing_keys.add(k)
+            else:
+                new_lines.append(line)
+        else:
+            new_lines.append(line)
+    for k in CONFIG_FIELDS:
+        if k in data and k not in existing_keys:
+            new_lines.append(f"{k}={data[k]}\n")
+    with open(ENV_PATH, "w", encoding="utf-8") as f:
+        f.writelines(new_lines)
+    # Reload env
+    from dotenv import load_dotenv
+    load_dotenv(override=True)
+    return {"ok": True}
 
 
 # ========== 命令 API ==========

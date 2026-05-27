@@ -1,0 +1,13 @@
+{
+  "id": "mirror_of_sorrow",
+  "name": "悲叹之镜的阴影",
+  "format": "package",
+  "source_kind": "legacy_json",
+  "era": "维多利亚时代",
+  "language": "zh",
+  "schema_version": 1,
+  "created_at": "2026-05-19T22:56:28.969557",
+  "updated_at": "2026-05-19T22:56:28.969557",
+  "parser_version": 1,
+  "summary": "调查员探寻一面维多利亚古镜与东京连续失踪案背后的邪教阴谋。"
+}

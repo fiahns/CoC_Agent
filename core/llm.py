@@ -7,16 +7,22 @@ LLM_TIMEOUT = 60.0
 logger = logging.getLogger("coc.llm")
 
 _client: AsyncOpenAI | None = None
+_cached_key: str = ""
 
 
 def get_client() -> AsyncOpenAI:
-    global _client
-    if _client is None:
+    global _client, _cached_key
+    import os
+    current_key = os.getenv("DEEPSEEK_API_KEY", "")
+    current_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    # Recreate client if config changed (e.g. after settings save)
+    if _client is None or current_key != _cached_key:
         _client = AsyncOpenAI(
-            api_key=DEEPSEEK_API_KEY,
-            base_url=DEEPSEEK_BASE_URL,
+            api_key=current_key,
+            base_url=current_url,
             timeout=LLM_TIMEOUT,
         )
+        _cached_key = current_key
     return _client
 
 
@@ -27,10 +33,12 @@ async def chat_completion(
     max_tokens: int = 2048,
     stream: bool = False,
     tools: list[dict] | None = None,
+    timeout: float | None = None,
 ):
     client = get_client()
+    import os
     params: dict = {
-        "model": model or DEEPSEEK_MODEL,
+        "model": model or os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
@@ -38,8 +46,10 @@ async def chat_completion(
     }
     if tools:
         params["tools"] = tools
-    logger.info("LLM request: model=%s, messages=%d, tools=%d, stream=%s",
-                params["model"], len(messages), len(tools or []), stream)
+    if timeout is not None:
+        params["timeout"] = timeout
+    logger.info("LLM request: model=%s, messages=%d, tools=%d, stream=%s, timeout=%s",
+                params["model"], len(messages), len(tools or []), stream, timeout or LLM_TIMEOUT)
     logger.debug("Messages: %s", messages)
     response = await client.chat.completions.create(**params)
 
@@ -58,8 +68,9 @@ async def chat_stream(
     tools: list[dict] | None = None,
 ):
     client = get_client()
+    import os
     params: dict = {
-        "model": model or DEEPSEEK_MODEL,
+        "model": model or os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
         "messages": messages,
         "temperature": temperature,
         "max_tokens": 2048,

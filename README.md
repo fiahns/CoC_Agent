@@ -1,480 +1,474 @@
-# CoC跑团Agent
+# CoC 跑团 Agent
 
-基于AI的克苏鲁的呼唤(Call of Cthulhu)第7版跑团Agent。AI扮演KP（守秘人/主持人），通过Function Calling机制驱动游戏逻辑，支持完整的CoC规则、模组加载、存档读档和角色卡管理。
+一个基于 LLM Function Calling 的《克苏鲁的呼唤》7 版跑团 Agent。后端由 FastAPI 驱动，前端是轻量 HTML/CSS/JS，支持角色卡、模组导入、文本/PDF 模组管理、存档读档、检定、理智、战斗遭遇追踪和 GM 调试。
 
-## 技术栈
+项目目标不是替代 Keeper，而是让 AI 扮演一个可被工具约束的 KP：叙事交给模型，规则和状态变化尽量交给后端工具。
 
-- **后端**: Python 3.11 + FastAPI
-- **前端**: HTML/CSS/JS (暗色克苏鲁风格) + marked.js (Markdown渲染)
-- **LLM**: DeepSeek API (通过 `openai` 包调用，兼容OpenAI格式，支持Function Calling和thinking模型)
-- **数据库**: SQLite
-- **环境管理**: Conda
+## 当前状态
 
-## 功能特性
+这是一个本地优先的开发版项目，适合个人跑团、功能验证和继续迭代。当前重点能力是：
 
-### 核心系统
+- 使用 OpenAI 兼容 API 驱动 KP 叙事。
+- 用后端工具维护角色、线索、委托、背包、SAN、HP 和战斗状态。
+- 用统一 Module Package 管理手写、AI 生成、文本导入和 PDF 导入模组。
+- 用规则型 Review 检查模组结构质量，减少开局没有委托、没有入口钩子、线索链断裂等问题。
 
-- **KP Agent** — AI扮演守秘人，通过Function Calling调用工具驱动游戏逻辑
-- **9个游戏工具** — 检定、伤害、SAN损失、MP消耗、物品管理、属性/技能修改、目标/线索/NPC管理
-- **KP主导检定** — 所有检定由KP自动骰点，玩家只需描述行动，KP描述场景+给选项+自动骰点+继续叙述
-- **流式输出 + 工具调用循环** — SSE实时显示KP回复，工具调用在后端自动执行，支持多轮工具调用
-- **工具通知** — 检定结果、理智损失、物品变化、线索发现、目标更新等通过紧凑的内联通知显示
-- **运行日志** — 完整的运行日志记录到文件，支持 `/log` 命令查看
+需要注意：
 
-### 角色与规则
+- 这是单用户本地应用，不是多人在线 VTT。
+- 当前 PDF 导入不做 OCR，只能处理有文本层的 PDF。
+- LLM 仍可能漏调工具，GM 面板和 Review 机制用于降低这种问题，而不是完全消除。
 
-- **角色卡管理** — 创建/编辑调查员，自动计算HP/MP/SAN，支持掷骰随机属性
-- **AI生成角色** — 输入自然语言描述，LLM自动生成完整角色卡（属性/技能/物品/背景故事）
-- **角色卡导入** — 支持 `.st` 格式字符串快速导入属性和技能
-- **CoC 7版规则** — 技能检定（普通/困难/极难）、战斗系统、理智系统、伤害加值、技能成长
-- **物品背包** — 侧边栏物品管理，KP可通过工具自动增减物品
-- **骰子系统** — d100/d20/d10/d6，支持自定义表达式（如`2d6+3`）
+## 主要功能
 
-### 模组与剧情
-
-- **模组支持** — JSON格式模组，包含场景/NPC/线索/怪物，可动态加载
-- **随机模组生成** — 选择主题/时代/地点/难度，LLM自动生成完整模组
-- **委托面板** — 侧边栏显示当前调查目标，KP通过工具自动更新
-- **线索面板** — 侧边栏记录已发现线索，带编号显示
-
-### 调试与管理
-
-- **GM控制台** — 角色状态编辑、游戏状态查看、快捷操作
-- **GM命令** — `/sethp` `/setattr` `/setskill` `/heal` `/inject` `/log` 等调试命令
-- **存档读档** — SQLite持久化，多个存档槽位
+- **AI KP 叙事**：通过 OpenAI 兼容 API 调用 LLM，支持流式输出和 Function Calling。
+- **CoC 规则工具**：技能检定、属性检定、幸运、SAN、伤害、MP、物品、线索、委托、NPC 状态、技能成长。
+- **叙事型战斗遭遇追踪**：支持持续威胁、参战者 HP、DEX 顺序、攻击结算，但不强制把叙事切成机械回合。
+- **角色卡管理**：创建、编辑、删除角色，支持随机属性、AI 生成角色、`.st` 字符串导入、背包管理。
+- **统一模组包**：所有模组统一存放在 `modules/library/<module_id>/`，包括原文、结构化数据、chunks、entities、secrets、review。
+- **文本/PDF 模组导入**：可以粘贴 Markdown/纯文本，也可以上传 PDF 提取文字后导入。
+- **模组 Review**：导入/生成后自动生成 `review.json`，前端显示评分、问题数，并支持规则型一键修复。
+- **存档和刷新恢复**：支持手动存档/读档；F5 刷新后会从当前后端 session 恢复状态。
+- **GM 面板**：查看角色状态、线索、NPC、战斗状态、事件日志，并可注入消息或强制结果。
+- **行动建议按钮开关**：默认关闭，避免建议按钮泄露 KP-only 信息；可在设置中手动启用。
 
 ## 快速开始
 
-### 1. 创建Conda环境
+推荐使用已有 conda 环境：
 
-```bash
-cd CoCAgent
-conda env create -f environment.yml
-conda activate coc_agent
-```
-
-### 2. 配置API Key
-
-编辑 `.env` 文件，填入你的DeepSeek API Key：
-
-```env
-DEEPSEEK_API_KEY=sk-your-api-key-here
-DEEPSEEK_BASE_URL=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-chat
-```
-
-如果使用其他兼容OpenAI格式的API（如OpenAI、硅基流动、本地Ollama等），修改 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 即可。
-
-支持thinking/reasoning模型（如`deepseek-reasoner`），系统会自动处理`reasoning_content`字段的回传。
-
-### 3. 启动服务
-
-```bash
+```powershell
 conda activate coc_agent
 python main.py
 ```
 
-浏览器访问 `http://localhost:8000`
+浏览器访问：
 
----
-
-## 项目结构
-
-```
-CoCAgent/
-├── main.py              # FastAPI主应用入口，所有API端点（22个）
-├── config.py            # 配置管理（读取.env）
-├── .env                 # API Key配置
-├── environment.yml      # Conda环境配置
-├── requirements.txt     # Python依赖
-├── coc_agent.log        # 运行日志（自动生成）
-├── core/
-│   ├── llm.py           # LLM调用封装，支持Function Calling、流式tool_calls、reasoning_content
-│   ├── keeper.py        # KP Agent核心：9个工具定义、System Prompt、工具执行、对话管理
-│   ├── character.py     # 角色卡模型（属性/技能/状态/物品）
-│   ├── dice.py          # 骰子系统（d100/d10/d6, CoC技能检定）
-│   ├── rules.py         # CoC规则引擎（战斗/理智/伤害加值）
-│   └── session.py       # 会话管理（SQLite存档/读档）
-├── modules/
-│   ├── loader.py        # 模组加载器 + 保存器
-│   └── scenarios/       # 模组目录（JSON格式）
-│       ├── haunting.json
-│       ├── boston_whisper.json
-│       └── mirror_of_sorrow.json
-├── static/
-│   ├── css/style.css    # 暗色克苏鲁风格样式 + Markdown渲染 + 工具通知样式
-│   └── js/app.js        # 前端交互逻辑（SSE/命令/GM面板/AI生成）
-└── templates/
-    └── index.html       # Web主页面（含GM控制台弹窗）
+```text
+http://localhost:8000
 ```
 
----
+如果需要重新安装依赖：
 
-## 架构
-
-### Function Calling
-
-KP通过LLM原生的Function Calling机制驱动游戏逻辑：
-
-```
-玩家输入 → LLM(含tools定义) → 叙述文本 + tool_calls
-                                    ↓
-                              后端执行工具（骰点/扣SAN/改属性等）
-                                    ↓
-                              工具结果反馈给LLM → 继续叙述
-                                    ↓
-                              前端通过SSE事件接收结果并更新UI
+```powershell
+pip install -r requirements.txt
 ```
 
-### KP工具列表（9个）
+PDF 导入依赖 `pypdf`，已写入 `requirements.txt`。
 
-| 工具 | 功能 | 触发场景 |
-|------|------|----------|
-| `request_check` | 技能检定（自动骰点） | 玩家行动存在不确定性时 |
-| `apply_sanity_loss` | 理智损失 | 遭遇恐怖/超自然事物 |
-| `apply_damage` | HP伤害/恢复 | 战斗、陷阱、坠落、急救 |
-| `apply_mp_cost` | MP消耗/恢复 | 施法、仪式、冥想 |
-| `modify_inventory` | 物品增减 | 发现/获得/丢失物品 |
-| `modify_stat` | 属性/技能修改 | 技能成长、永久伤害、魔法效果 |
-| `update_objectives` | 委托目标管理 | 目标变化时 |
-| `discover_clue` | 线索记录 | 发现新信息/证据 |
-| `update_npc` | NPC状态更新 | NPC态度/位置变化 |
+如果从零创建环境：
 
-### 检定系统
-
-所有检定由KP主导，系统自动骰点：
-
-| 类型 | 说明 | 触发场景 |
-|------|------|----------|
-| `active` | 玩家主动行动，KP描述场景+给选项后自动骰点 | "我要撬开这扇门"、"我试图说服NPC" |
-| `passive_visible` | 环境触发的检定，自动骰点结果告知玩家 | 走进房间（侦查）、攀爬墙壁（攀爬） |
-| `passive_hidden` | 秘密检定，结果不告知玩家 | 与NPC对话（心理学）、潜行接近敌人 |
-
-**KP主动检定流程**：
-1. 玩家描述行动
-2. KP描述场景，给出2-3种可行方案（对应不同技能和风险）
-3. KP调用 `request_check(active)` → 系统自动骰点
-4. KP根据结果继续叙述（成功/失败都要推进剧情）
-
-### SSE事件协议
-
-后端通过SSE向前端推送以下事件：
-
-| 事件 | 说明 | 前端行为 |
-|------|------|----------|
-| `content` | 文本块 | 追加到KP消息，Markdown渲染 |
-| `dice_result` | 骰点结果 | 金色文字显示 |
-| `san_loss` | 理智损失 | 显示SAN变化 |
-| `damage` | HP变化 | 显示HP变化，更新侧边栏 |
-| `mp_cost` | MP变化 | 显示MP变化，更新侧边栏 |
-| `inventory` | 物品变化 | 显示物品增减信息 |
-| `stat_change` | 属性/技能变化 | 显示新旧值对比 |
-| `clue_found` | 线索发现 | 绿色通知 + 线索面板刷新 |
-| `objective_update` | 目标更新 | 蓝色通知 + 委托面板刷新 |
-| `done` | 流结束 | 刷新所有面板 |
-| `error` | 错误 | 显示错误信息 |
-
-### System Prompt分层
-
-System prompt拆为两层，优化上下文管理：
-
-- **messages[0] — 静态规则层**：KP角色设定、游戏规则、检定流程、工具使用说明（不变，可被prompt cache命中）
-- **messages[1] — 动态状态层**：角色属性、已发现线索、当前目标、NPC状态（每次调用前重建）
-
-### 对话管理
-
-- 消息裁剪：保留最近40条消息（含system[0]+system[1]）
-- 工具调用消息（tool_call + tool response）可安全裁剪，信息已融入后续assistant回复
-- 支持thinking模型的 `reasoning_content` 字段回传
-
----
-
-## 使用说明
-
-### 开始游戏
-
-1. 点击顶部 **新游戏** 按钮
-2. 选择模组（或自由模式），也可以点击 **随机生成模组** 自动生成
-3. 选择已有角色，或点击 **创建新角色**
-4. 点击 **开始游戏**
-
-### 游戏中操作
-
-- 在底部输入框描述你的行动，按回车发送
-- KP自动判断是否需要检定、造成伤害、增减物品等
-- 骰点结果以金色文字显示，理智损失/伤害会自动更新侧边栏
-- 左侧面板实时显示角色状态（HP/MP/SAN）、当前委托、已发现线索
-- 线索/委托变更时，聊天窗口会显示紧凑的内联通知
-
-### 创建角色
-
-#### 手动创建
-
-1. 点击顶部 **角色卡** 按钮，或在 **新游戏** 弹窗中点击 **创建新角色**
-2. 填写基本信息：姓名、年龄、性别、职业、出生地、居住地、外貌描述、背景故事
-3. 设置属性值：点击 **掷骰随机** 或手动输入
-4. 编辑技能（可选）：点击 **展开编辑** 或使用 **快速导入**
-5. 点击 **保存角色**
-
-#### AI自动生成
-
-1. 在角色创建页面找到 **AI 生成角色** 区域
-2. 输入角色描述，例如："一个1920年代的私家侦探，擅长格斗和侦查，性格愤世嫉俗"
-3. 点击 **AI 生成**，等待10-30秒
-4. 自动生成：姓名、年龄、性别、职业、属性、技能分配、初始物品、背景故事
-5. 检查生成结果，可手动修改后点击 **保存角色**
-
-#### .st格式导入
-
-支持从国内CoC跑团工具导入角色数据。在角色创建页面粘贴 `.st` 字符串，点击 **解析导入**。
-
-```
-.st Charles Ponzi-力量45str45敏捷70dex70意志50pow50体质50con50外貌80app80教育80edu80体型50siz50智力60int60侦查25图书馆使用20聆听80心理学80...
+```powershell
+conda create -n coc_agent python=3.11 -y
+conda activate coc_agent
+pip install -r requirements.txt
+python main.py
 ```
 
-### 随机模组生成
+启动后如果看到类似下面日志，说明服务已启动：
 
-1. 在 **新游戏** 弹窗中点击 **随机生成模组**
-2. 选择参数：主题（恐怖/调查/冒险/悬疑）、时代、地点、难度
-3. 点击 **生成模组**，等待约30-60秒
-4. 生成的模组自动保存并出现在模组列表中
-
-### GM控制台
-
-点击顶部 **GM** 按钮打开控制台：
-
-- **角色状态** — 直接编辑HP/MP/SAN/LUCK/属性/技能，支持满血回复
-- **游戏状态** — 查看线索列表（可删除）、NPC状态、对话统计
-- **快捷操作** — 注入系统消息、强制骰点结果、清空对话历史
-
-### 存档与读档
-
-- **存档**: 点击顶部 **存档** 按钮，输入存档名称
-- **读档**: 点击顶部 **读档** 按钮，选择存档恢复
-
----
-
-## 控制台命令
-
-输入以 `/` 开头的命令可以快速执行操作。输入 `/help` 查看所有可用命令。
-
-### 游戏命令
-
-| 命令 | 用法 | 说明 |
-|------|------|------|
-| `/help` | `/help [命令名]` | 显示所有命令或查看指定命令用法 |
-| `/dice` | `/dice 2d6+3` | 自由骰点，支持任意NdS+M表达式 |
-| `/roll` | `/roll 侦查 [奖励骰] [惩罚骰]` | 使用角色技能值进行技能检定 |
-| `/attr` | `/attr dex` | 属性检定，缩写: str/con/siz/dex/app/int/pow/edu |
-| `/luck` | `/luck` | 幸运检定（d100 vs 幸运值） |
-| `/san` | `/san 5` | 扣除指定数量的理智值 |
-| `/hp` | `/hp -3` 或 `/hp +2` | 修改HP（负数受伤，正数恢复） |
-| `/attack` | `/attack 手枪 1d10` | 攻击检定+伤害骰，命中后自动骰伤害 |
-| `/inv` | `/inv` | 查看背包物品列表 |
-| `/get` | `/get 手电筒 1` | 获得物品（加入背包） |
-| `/drop` | `/drop 旧报纸` | 丢弃物品（从背包移除） |
-| `/char` | `/char` | 查看当前角色卡完整信息 |
-| `/skill` | `/skill 侦查` | 查看指定技能的详细数值 |
-| `/db` | `/db` | 查看伤害加值、体格、移动率 |
-| `/clue` | `/clue 发现了日记` | 记录一条已发现的线索 |
-| `/clues` | `/clues` | 查看所有已记录的线索 |
-| `/npc` | `/npc` | 查看NPC状态列表 |
-| `/scenario` | `/scenario` | 查看当前模组背景信息 |
-| `/save` | `/save 存档名` | 快速存档 |
-| `/clear` | `/clear` | 清空聊天记录 |
-
-### GM调试命令
-
-| 命令 | 用法 | 说明 |
-|------|------|------|
-| `/sethp` | `/sethp 10` | 直接设置HP为指定值 |
-| `/setmp` | `/setmp 10` | 直接设置MP为指定值 |
-| `/setsan` | `/setsan 50` | 直接设置SAN为指定值 |
-| `/setluck` | `/setluck 65` | 直接设置LUCK为指定值 |
-| `/setattr` | `/setattr str 80` | 设置属性值 |
-| `/setskill` | `/setskill 侦查 50` | 设置技能总值 |
-| `/heal` | `/heal` | HP/MP/SAN全回复满 |
-| `/insanity` | `/insanity` | 直接触发临时疯狂 |
-| `/rmclue` | `/rmclue 1` | 按编号删除线索 |
-| `/debug` | `/debug` | 查看keeper内部状态 |
-| `/inject` | `/inject 你听到远处传来低沉的钟声` | 注入系统消息 |
-| `/log` | `/log [行数]` | 查看运行日志（默认30行，最多200行） |
-
-### 使用示例
-
-```
-/dice 2d6+3          → 自由骰点: (4+2)+3 = 9
-/roll 侦查            → 技能检定: 掷出 32，目标值 25 → 失败
-/roll 手枪 1 -1      → 手枪检定(奖励骰1, 惩罚骰1)
-/attr dex             → 敏捷属性检定
-/san 5                → SAN -5
-/hp -3                → 受伤 3 点HP
-/attack 斗殴 1d3+1d4  → 斗殴攻击，伤害1d3+1d4
-/get 手电筒           → 获得手电筒
-/skill 侦查           → 查看技能详情
-/sethp 1              → HP直接设为1（GM调试）
-/heal                 → 全回复（GM调试）
-/debug                → 查看内部状态
-/log 50               → 查看最近50条运行日志
+```text
+Uvicorn running on http://127.0.0.1:8000
 ```
 
----
+## 配置
 
-## 角色卡
+复制 `.env.example` 为 `.env`，或在前端“设置”面板里修改：
 
-### 属性说明
-
-| 缩写 | 名称 | 计算方式 |
-|------|------|----------|
-| STR | 力量 | 3d6×5 |
-| CON | 体质 | 3d6×5 |
-| SIZ | 体型 | (2d6+6)×5 |
-| DEX | 敏捷 | 3d6×5 |
-| APP | 外貌 | 3d6×5 |
-| INT | 智力 | (2d6+6)×5 |
-| POW | 意志 | 3d6×5 |
-| EDU | 教育 | (2d6+6)×5 |
-
-衍生属性：HP = (STR+SIZ)/10, MP = POW/5, SAN = POW, LUCK = 3d6×5
-
-### 数据模型
-
-```
-Character
-├── 基本信息: name, age, gender, occupation, birthplace, residence, appearance, backstory
-├── 属性: str_, con, siz, dex, app, int_, pow, edu
-├── 状态: hp/max_hp, mp/max_mp, san/max_san, luck
-├── 技能: dict[str, CharacterSkill]  (base + occupation + interest = total)
-└── 物品: list[InventoryItem]  (name, quantity, description, category)
+```env
+DEEPSEEK_API_KEY=sk-your-key
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-chat
+ENABLE_ACTION_SUGGESTIONS=false
 ```
 
----
+说明：
 
-## 模组管理
+- `DEEPSEEK_BASE_URL` 可替换为任意 OpenAI 兼容 API 地址。
+- `DEEPSEEK_MODEL` 可使用支持工具调用的模型。
+- `ENABLE_ACTION_SUGGESTIONS=false` 是推荐默认值，因为建议行动可能泄露隐藏信息。
 
-### 使用预置模组
+### 哪些操作会调用 LLM
 
-项目自带示例模组（`modules/scenarios/`目录）。在 **新游戏** 弹窗中选择即可。
+会调用 LLM：
 
-### 添加自定义模组
+- 开始游戏和后续对话。
+- AI 生成角色。
+- AI 生成模组。
 
-在 `modules/scenarios/` 目录下创建JSON文件，重启服务后自动识别。
+不会调用 LLM：
 
-### 模组JSON格式
+- 文本/PDF 导入本身。
+- PDF 文字提取。
+- 规则型模组 Review。
+- 一键修复 Review 问题。
+- 重建索引。
 
-```json
-{
-    "id": "my_scenario",
-    "name": "模组名称",
-    "era": "1920s",
-    "location": "美国，波士顿",
-    "summary": "一句话简介",
-    "background": "完整背景故事和真相",
-    "npcs": [
-        {
-            "name": "NPC姓名",
-            "description": "外貌和性格描述",
-            "attitude": "友好/中立/敌对/恐惧",
-            "location": "所在位置",
-            "secrets": "隐藏的秘密"
-        }
-    ],
-    "scenes": [
-        {
-            "name": "场景名称",
-            "description": "详细场景描写（含感官细节）",
-            "clues": ["可发现的线索"],
-            "connections": ["相连的场景名"],
-            "events": ["可能触发的事件"]
-        }
-    ],
-    "clues": [{"name": "线索名称", "description": "线索内容"}],
-    "monsters": [
-        {
-            "name": "怪物名称",
-            "type": "类型",
-            "hp": 30,
-            "san_loss": "1/1d6",
-            "abilities": ["特殊能力"],
-            "weakness": "弱点"
-        }
-    ],
-    "notes": "给KP的备注"
-}
+这意味着导入和 Review 可以安全反复执行，不会额外消耗 token。
+
+## 模组系统
+
+### 统一模组包结构
+
+每个模组位于：
+
+```text
+modules/library/<module_id>/
 ```
 
----
+常见文件：
 
-## API端点
+```text
+manifest.json      # 模组元信息
+source.md          # 原始导入文本或结构化渲染文本
+structured.json    # 结构化字段，如 summary、entry_hook、initial_objectives、scenes
+chunks.jsonl       # 运行时检索片段
+entities.json      # NPC、地点、线索、怪物等实体
+secrets.json       # KP-only 信息提取
+review.json        # 模组质量评审结果
+```
 
-### 角色卡
+旧版 `modules/scenarios/*.json` 会在启动时迁移为统一模组包。
+
+### 文本导入
+
+前端路径：
+
+```text
+模组 -> 导入文本模组
+```
+
+填写模组名称、时代、正文后点击“导入”。系统会：
+
+1. 保存原文为 `source.md`。
+2. 生成 `chunks.jsonl`。
+3. 抽取 `entities.json`。
+4. 生成 `review.json`。
+
+### PDF 导入
+
+前端路径：
+
+```text
+模组 -> 导入文本模组 -> 选择 PDF -> 提取 PDF 文字 -> 导入
+```
+
+当前 PDF 支持是“文本层提取”，不做 OCR。扫描版 PDF 如果没有可复制文字，会提示无法提取。
+
+后端相关 API：
+
+```text
+POST /api/modules/extract-pdf
+POST /api/modules/import-pdf
+```
+
+前端默认使用“先提取文字，再走文本导入”的方式，这样 PDF、Markdown、纯文本最终都进入同一套 Module Package 流程。
+
+### 模组 Review 和一键修复
+
+Review 是纯规则型，不调用 LLM。它检查：
+
+- 是否缺少 summary。
+- 是否缺少 entry_hook。
+- 是否缺少 initial_objectives。
+- 是否缺少 scenes / NPC / clues。
+- 线索是否绑定到场景。
+- chunk 数是否太少。
+
+前端模组管理中会显示：
+
+```text
+Review 50/100 · 2 个问题
+```
+
+“一键修复”只会补结构化字段，例如：
+
+- `entry_hook`
+- `initial_objectives`
+- `summary`
+
+它不会覆盖 `source.md`，也不会改写原始模组文本。
+
+如果你想要 LLM 深度修复，建议后续做成单独按钮，而不是默认导入流程。
+
+### 推荐模组导入工作流
+
+1. 如果是 PDF，先点击“提取 PDF 文字”，确认正文框里确实有可读文本。
+2. 点击“导入”，生成统一模组包。
+3. 打开“模组管理”，查看 Review 分数。
+4. 如果显示“一键修复”，先应用规则型修复。
+5. 再点 Review，确认 `entry_hook` 和 `initial_objectives` 等基础字段已补齐。
+6. 开始游戏时选择该模组。
+
+Review 分数不是文学质量评分，而是运行稳定性评分。低分通常表示“Agent 开局或检索时可能缺必要结构”。
+
+## 游戏流程
+
+1. 点击“新游戏”。
+2. 选择模组和角色。
+3. 点击“开始游戏”。
+4. 后端加载模组、注入初始目标、生成开场叙事。
+5. 玩家输入自然语言行动。
+6. KP 根据叙事需要调用工具更新检定、线索、委托、背包、战斗状态。
+
+如果模组 `structured.json` 有 `initial_objectives`，开局会自动写入右侧“当前委托”面板，不完全依赖 LLM 自觉调用 tool。
+
+## 架构说明
+
+### 消息与工具调用
+
+运行时主要流程：
+
+```text
+玩家输入
+  -> KeeperAgent 组装 system/state/messages
+  -> LLM 返回叙事和 tool_calls
+  -> 后端执行工具并更新状态
+  -> SSE 推送文本和工具结果到前端
+  -> 前端更新聊天、角色卡、委托、线索、背包、战斗状态
+```
+
+`core/keeper.py` 是核心文件，包含：
+
+- KP system prompt。
+- Function Calling 工具定义。
+- 工具执行逻辑。
+- 流式对话循环。
+- session 状态序列化和恢复。
+
+### 模组运行时检索
+
+模组导入后会生成 `chunks.jsonl`。游戏中，`KeeperAgent` 会根据当前输入和场景通过 `modules/retriever.py` 检索相关片段，把它们放入动态状态提示中。
+
+这比一次性把整个模组塞入上下文更可控，也能降低 token 消耗。
+
+### 玩家可见状态
+
+前端面板只根据后端状态显示：
+
+- `keeper.objectives`
+- `keeper.discovered_clues`
+- `keeper.character.inventory`
+- `keeper.npc_states`
+- `keeper.combat`
+
+如果 LLM 只在叙事里写“你发现了线索”，但没有调用工具，面板不会自动变化。这是有意设计：状态以工具结果为准。
+
+## 常用命令
+
+游戏中可在输入框使用：
+
+| 命令 | 作用 |
+| --- | --- |
+| `/help` | 查看命令 |
+| `/dice 2d6+3` | 自由骰点 |
+| `/roll 侦查` | 技能检定 |
+| `/attr dex` | 属性检定 |
+| `/luck` | 幸运检定 |
+| `/san 1d4` | 扣除 SAN |
+| `/hp -3` | 修改 HP |
+| `/attack 斗殴 1d6` | 攻击检定 |
+| `/inv` | 查看背包 |
+| `/get 手电筒 1` | 获得物品 |
+| `/drop 手电筒 1` | 丢弃物品 |
+| `/clue 内容` | 手动记录线索 |
+| `/save 名称` | 快速存档 |
+| `/debug` | 查看调试摘要 |
+
+GM 相关命令包括 `/sethp`、`/setmp`、`/setsan`、`/setattr`、`/setskill`、`/heal`、`/inject`、`/log` 等。
+
+## API 概览
+
+### 角色
 
 | 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/characters` | 列出所有角色 |
+| --- | --- | --- |
+| GET | `/api/characters` | 列出角色 |
 | POST | `/api/characters` | 创建角色 |
 | GET | `/api/characters/{id}` | 获取角色 |
 | PUT | `/api/characters/{id}` | 更新角色 |
 | DELETE | `/api/characters/{id}` | 删除角色 |
-| POST | `/api/characters/roll` | 掷骰随机属性 |
-| POST | `/api/characters/generate` | AI生成角色（接收`description`字段） |
+| POST | `/api/characters/roll` | 随机属性 |
+| POST | `/api/characters/generate` | AI 生成角色 |
 | POST | `/api/characters/{id}/inventory` | 添加物品 |
 | DELETE | `/api/characters/{id}/inventory/{name}` | 删除物品 |
 
 ### 模组
 
 | 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/api/scenarios` | 列出所有模组 |
-| GET | `/api/scenarios/{id}` | 获取模组详情 |
-| POST | `/api/scenarios/generate` | AI生成模组 |
+| --- | --- | --- |
+| GET | `/api/modules` | 列出模组 |
+| GET | `/api/modules/{id}` | 获取模组详情 |
+| DELETE | `/api/modules/{id}` | 删除模组 |
+| POST | `/api/modules/import-text` | 导入文本模组 |
+| POST | `/api/modules/extract-pdf` | 从 PDF 提取文字 |
+| POST | `/api/modules/import-pdf` | 直接导入 PDF |
+| GET | `/api/modules/{id}/source` | 查看原文 |
+| GET | `/api/modules/{id}/structured` | 查看结构化数据 |
+| GET | `/api/modules/{id}/entities` | 查看实体和 chunks |
+| POST | `/api/modules/{id}/reindex` | 重建索引 |
+| GET | `/api/modules/{id}/review` | 获取 Review |
+| POST | `/api/modules/{id}/review` | 重新生成 Review |
+| POST | `/api/modules/{id}/apply-review-fixes` | 应用规则型自动修复 |
 
-### 游戏会话
+兼容旧接口：
 
 | 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/session/start` | 开始游戏会话 |
-| POST | `/api/session/message` | 发送消息（SSE流式响应） |
-| GET | `/api/session/state` | 获取当前状态 |
+| --- | --- | --- |
+| GET | `/api/scenarios` | 列出模组 |
+| GET | `/api/scenarios/{id}` | 获取模组 |
+| POST | `/api/scenarios/generate` | AI 生成模组 |
+| DELETE | `/api/scenarios/{id}` | 删除模组 |
+
+### 会话
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/session/start` | 开始游戏 |
+| POST | `/api/session/message` | 发送消息，SSE 流式返回 |
+| GET | `/api/session/state` | 获取当前 session 状态 |
 | GET | `/api/session/quest` | 获取委托和线索 |
-| POST | `/api/session/dice-result` | 注入骰点结果 |
-| POST | `/api/session/save` | 保存会话 |
-| POST | `/api/session/load` | 加载会话 |
-| GET | `/api/sessions` | 列出所有存档 |
+| POST | `/api/session/save` | 保存 session |
+| POST | `/api/session/load` | 读取 session |
+| GET | `/api/sessions` | 列出存档 |
 | DELETE | `/api/sessions/{id}` | 删除存档 |
 
-### 其他
+### 战斗与 GM
 
 | 方法 | 路径 | 说明 |
-|------|------|------|
-| POST | `/api/dice/roll` | 骰点（任意表达式） |
+| --- | --- | --- |
+| GET | `/api/combat/state` | 获取战斗状态 |
+| POST | `/api/combat/end` | 结束战斗遭遇 |
+| GET | `/api/gm/state` | 获取 GM 调试状态 |
+| POST | `/api/gm/set-stats` | 修改角色数值 |
+| POST | `/api/session/dice-result` | 注入骰点结果 |
+
+### 配置与骰点
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/config` | 获取配置 |
+| POST | `/api/config` | 保存配置到 `.env` |
+| POST | `/api/dice/roll` | 自由骰点 |
 | POST | `/api/dice/check` | 技能检定 |
-| POST | `/api/command` | 执行斜杠命令 |
-| GET | `/api/gm/state` | GM状态 |
-| POST | `/api/gm/set-stats` | GM修改属性 |
+| POST | `/api/command` | 执行控制台命令 |
 
----
+## 开发与验证
 
-## 环境变量
+常用检查命令：
 
-| 变量 | 说明 | 默认值 |
-|------|------|--------|
-| `DEEPSEEK_API_KEY` | API密钥 | 无（必填） |
-| `DEEPSEEK_BASE_URL` | API地址 | `https://api.deepseek.com` |
-| `DEEPSEEK_MODEL` | 模型名称 | `deepseek-chat` |
+```powershell
+conda run -n coc_agent python -m compileall main.py core modules config.py
+node --check static\js\app.js
+```
 
-## 数据库
+检查 PDF 依赖：
 
-SQLite数据库位于 `data/db/coc_agent.db`，包含两张表：
+```powershell
+conda run -n coc_agent python -c "import pypdf; print(pypdf.__version__)"
+```
 
-- **characters** — 角色卡（id, name, data[JSON], created_at, updated_at）
-- **sessions** — 存档（id, name, character_id, keeper_state[JSON], created_at, updated_at）
+查看当前模组 Review 分数：
 
-## 依赖
+```powershell
+conda run -n coc_agent python -c "from modules.repository import ModuleRepository; print([(m['id'], m.get('review', {}).get('score')) for m in ModuleRepository().list_modules()])"
+```
 
-- `fastapi` — Web框架
-- `uvicorn` — ASGI服务器
-- `openai` — LLM API客户端（兼容DeepSeek）
-- `python-dotenv` — 环境变量管理
-- `aiosqlite` — 异步SQLite
-- `jinja2` — 模板引擎
+### 维护建议
+
+- 不要新增第二套模组格式；PDF、文本、AI 生成都应进入 Module Package。
+- 不要把 LLM Review 放进默认导入流程；如果要做，建议作为手动“AI 深度修复”按钮。
+- 状态变化优先通过工具完成，不建议前端直接猜测或改写后端状态。
+- 新增前端动态 HTML 时要使用 `escapeHtml` 或 DOM API，避免 XSS。
+- 修改 CSS 后可更新 `templates/index.html` 中的 `style.css?v=...` 避免浏览器缓存。
+
+## 项目结构
+
+```text
+CoCAgent/
+├── main.py
+├── config.py
+├── requirements.txt
+├── environment.yml
+├── core/
+│   ├── keeper.py          # KP Agent、工具定义、消息状态
+│   ├── character.py       # 角色卡模型
+│   ├── dice.py            # 骰点和检定
+│   ├── rules.py           # CoC 规则
+│   ├── combat.py          # 叙事型战斗遭遇追踪
+│   ├── event_log.py       # 运行时事件日志
+│   ├── llm.py             # OpenAI 兼容 LLM 封装
+│   └── session.py         # SQLite 存档
+├── modules/
+│   ├── loader.py
+│   ├── repository.py      # Module Package 读写
+│   ├── retriever.py       # 运行时 chunk 检索
+│   ├── reviewer.py        # 规则型模组 Review
+│   ├── pdf_importer.py    # PDF 文字提取
+│   ├── text_importer.py   # 文本分块和实体抽取
+│   └── library/           # 统一模组包目录
+├── static/
+│   ├── css/style.css
+│   └── js/app.js
+├── templates/
+│   └── index.html
+└── data/
+    └── db/
+```
+
+## 已知限制
+
+- PDF 导入只支持可提取文本的 PDF，不支持扫描版 OCR。
+- 规则型 Review 只检查结构完整性，不会理解复杂剧情质量。
+- LLM 仍可能漏调工具；当前通过 prompt 约束、结构化初始目标和前端状态刷新降低影响。
+- 行动建议按钮默认关闭，因为可能泄露隐藏信息。
+- 如果后端进程关闭，F5 恢复不会保留内存 session，需要使用存档读档。
+
+## 常见问题
+
+### PowerShell 里 README 中文乱码
+
+通常是终端编码问题，不代表文件损坏。README 使用 UTF-8 编码。可以用 VS Code、浏览器或支持 UTF-8 的终端查看。
+
+### PDF 提取失败
+
+常见原因：
+
+- PDF 是扫描版，没有文本层。
+- PDF 加密或损坏。
+- 没有安装 `pypdf`。
+
+解决：
+
+```powershell
+conda activate coc_agent
+pip install -r requirements.txt
+```
+
+如果是扫描版 PDF，需要先用 OCR 工具转换为可复制文本，再导入。
+
+### 模组 Review 分数低
+
+这通常表示缺少运行必要结构，不代表模组故事不好。优先检查：
+
+- 是否有 `entry_hook`。
+- 是否有 `initial_objectives`。
+- 是否有场景、NPC、线索。
+- 线索是否绑定到具体场景。
+
+可以先点“一键修复”，再重新 Review。
+
+### 右侧线索或委托没有变化
+
+面板状态来自后端工具调用。如果 LLM 只叙事，没有调用 `discover_clue` 或 `update_objectives`，面板不会变。可以：
+
+- 使用 GM 面板查看状态。
+- 用 `/clue 内容` 手动补一条线索。
+- 在后续提示中明确要求 KP 记录该线索或更新目标。
+
+### 行动建议按钮为什么默认关闭
+
+行动建议可能把 KP-only 信息转成玩家可点击选项，造成剧透。因此默认关闭。需要时可在“设置”里启用。
+
+## License
+
+MIT

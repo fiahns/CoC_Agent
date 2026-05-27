@@ -2,6 +2,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from config import MODULES_DIR
+from modules.repository import ModuleRepository
 
 
 @dataclass
@@ -56,6 +57,30 @@ class Scenario:
 
 
 def load_scenario(scenario_id: str) -> Scenario | None:
+    repo = ModuleRepository()
+    manifest = repo.read_json(scenario_id, "manifest.json")
+    if manifest:
+        structured = repo.read_json(scenario_id, "structured.json", {}) or {}
+        entities = repo.read_json(scenario_id, "entities.json", {}) or {}
+        chunks = repo.read_chunks(scenario_id)
+        overview = "\n".join(
+            f"- {chunk.get('title')}: {chunk.get('text', '')[:180]}"
+            for chunk in chunks[:5]
+        )
+        return Scenario(
+            id=manifest.get("id", scenario_id),
+            name=manifest.get("name", scenario_id),
+            era=manifest.get("era", "1920s"),
+            location=manifest.get("location", ""),
+            summary=structured.get("summary", manifest.get("summary", "")),
+            background=(structured.get("background") or f"统一模组包。运行时将按当前场景检索相关片段。\n{overview}").strip(),
+            npcs=[ScenarioNPC(**_npc_for_dataclass(npc)) for npc in entities.get("npcs", [])],
+            scenes=[ScenarioScene(**_scene_for_dataclass(scene)) for scene in entities.get("locations", [])],
+            clues=entities.get("clues", []),
+            monsters=entities.get("monsters", []),
+            notes=structured.get("notes", ""),
+        )
+
     filepath = os.path.join(MODULES_DIR, f"{scenario_id}.json")
     if not os.path.exists(filepath):
         return None
@@ -81,27 +106,54 @@ def load_scenario(scenario_id: str) -> Scenario | None:
 
 
 def save_scenario(data: dict) -> str:
-    scenario_id = data.get("id", "generated")
-    filepath = os.path.join(MODULES_DIR, f"{scenario_id}.json")
-    with open(filepath, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    return scenario_id
+    manifest = ModuleRepository().create_structured_module(data, source_kind=data.get("source_kind", "ai_generated"))
+    return manifest["id"]
 
 
 def list_scenarios() -> list[dict]:
-    scenarios = []
+    return ModuleRepository().list_modules()
+
+
+def delete_scenario(scenario_id: str) -> bool:
+    return ModuleRepository().delete(scenario_id)
+
+
+def migrate_legacy_scenarios() -> int:
+    """Import legacy modules/scenarios/*.json into unified module packages."""
     if not os.path.exists(MODULES_DIR):
-        return scenarios
+        return 0
+    repo = ModuleRepository()
+    migrated = 0
     for filename in os.listdir(MODULES_DIR):
-        if filename.endswith(".json"):
-            filepath = os.path.join(MODULES_DIR, filename)
-            with open(filepath, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            scenarios.append({
-                "id": data.get("id", filename.replace(".json", "")),
-                "name": data.get("name", ""),
-                "era": data.get("era", ""),
-                "location": data.get("location", ""),
-                "summary": data.get("summary", ""),
-            })
-    return scenarios
+        if not filename.endswith(".json"):
+            continue
+        filepath = os.path.join(MODULES_DIR, filename)
+        with open(filepath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        module_id = data.get("id", filename.replace(".json", ""))
+        if repo.exists(module_id):
+            continue
+        data["source_kind"] = "legacy_json"
+        repo.create_structured_module(data, source_kind="legacy_json")
+        migrated += 1
+    return migrated
+
+
+def _npc_for_dataclass(data: dict) -> dict:
+    return {
+        "name": data.get("name", ""),
+        "description": data.get("description", ""),
+        "attitude": data.get("attitude", "中立"),
+        "location": data.get("location", ""),
+        "secrets": data.get("secrets", ""),
+    }
+
+
+def _scene_for_dataclass(data: dict) -> dict:
+    return {
+        "name": data.get("name", ""),
+        "description": data.get("description", ""),
+        "clues": data.get("clues", []),
+        "connections": data.get("connections", []),
+        "events": data.get("events", []),
+    }

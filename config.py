@@ -9,3 +9,4 @@ DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "data", "db", "coc_agent.db")
 MODULES_DIR = os.path.join(os.path.dirname(__file__), "modules", "scenarios")
+MODULE_LIBRARY_DIR = os.path.join(os.path.dirname(__file__), "modules", "library")

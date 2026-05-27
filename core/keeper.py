@@ -4,6 +4,9 @@ from core.llm import chat_completion, chat_stream
 from core.character import Character
 from core.dice import skill_check_with_detail, parse_dice_expression, coc_skill_check, CheckResult
 from core.rules import apply_sanity_loss_full, san_check_full, roll_san_check, recover_sanity, resolve_attack, get_damage_bonus
+from core.combat import CombatEncounter, character_to_combatant
+from core.event_log import EventLog
+from modules.retriever import RetrievalService
 
 logger = logging.getLogger("coc.keeper")
 
@@ -59,6 +62,14 @@ bonus_dice和penalty_dice用于调整难度（精细行动给奖励骰，仓促�
 - action "update": 补充或修改已有线索，需传index参数指定要修改的线索
 - action "delete": 删除线索，需传index参数
 
+### 状态同步硬规则
+如果你的叙事中出现了“玩家已经获得/明确知道”的调查目标、委托、线索、物品、NPC状态变化，就必须同步调用对应工具。
+- 叙事里提出新的任务、委托、下一步调查方向：调用update_objectives
+- 叙事里揭示可被玩家记录的事实证据：调用discover_clue
+- 叙事里给出或拿走物品：调用modify_inventory
+- 叙事里改变NPC立场、位置、伤势、恐惧程度：调用update_npc
+不要只在正文里写“你发现了线索/你的目标是……”，却不调用工具；前端面板只信任工具状态。
+
 ### update_npc — 更新NPC状态
 当NPC的态度、位置、或其他状态发生变化时调用。
 
@@ -90,6 +101,15 @@ target用英文缩写指定属性(str/con/siz/dex/app/int/pow/edu/luck)，用中
 - 系统自动计算伤害加值(DB)
 - 玩家角色的技能值自动从角色卡读取，NPC需要手动指定defender_skill_value
 
+### 战斗状态工具 — 叙事型遭遇追踪器
+当场景中存在持续威胁、多个敌人、HP需要追踪、行动顺序会影响结果时，使用start_combat / resolve_combat_attack / next_turn / end_combat维护后台状态。
+- start_combat：建立参战者、按DEX排序，并开始遭遇追踪
+- resolve_combat_attack：在当前遭遇中结算攻击并自动扣除参战者HP
+- next_turn：在需要明确行动压力时推进到下一个可行动参战者
+- end_combat：结束遭遇并保留日志
+战斗轮服务于叙事，而不是把游戏切成机械回合。战斗期间玩家仍可探索环境、交涉、逃跑、使用道具、救人、调查线索或施法；这些行动可以继续调用检定、线索、背包、NPC等工具。
+不要把每轮都写成“轮到你攻击”。把行动顺序隐藏在电影化叙事节奏里，但HP、回合、行动者和敌人状态必须以工具结果为准。
+
 ### skill_improvement — 技能成长检定
 场景结束后对使用过的技能进行成长检定。掷d100，若大于当前技能值(或96-100)则+1d10。技能99不可成长。
 
@@ -101,6 +121,11 @@ target用英文缩写指定属性(str/con/siz/dex/app/int/pow/edu/luck)，用中
 
 ### opposed_check — 对抗检定
 双方掷骰比较成功等级。成功等级高者胜，同级则骰点低者胜。用于格斗对抗、潜行vs侦查等。
+
+### suggest_actions — 建议行动
+当玩家进入新场景、信息较多、可能卡住、或处于危险抉择时，可以调用此工具给出2-4个建议行动。
+建议行动只是提示，不是限制；玩家仍可自由输入任何行动。
+notice可以提示风险、可能检定或可能收益，但不要剧透隐藏信息。
 
 ## 检定流程（重要）
 
@@ -117,7 +142,6 @@ target用英文缩写指定属性(str/con/siz/dex/app/int/pow/edu/luck)，用中
 
 1. **描述场景**：描写玩家行动的环境、挑战和可能的后果
 2. **给出选项**：提供2-3种可行方案，说明对应技能和风险
-   - 例如："你可以用撬棍撬锁（锁匠），用肩膀撞门（力量，但会发出声响），或者去找窗户侦查看看有没有其他入口（侦查）"
 3. **调用request_check(active)**：系统会自动骰点并显示结果
 4. **根据结果继续叙述**：成功描述顺利进展，失败描述意外后果（但仍然推进剧情）
 
@@ -137,7 +161,7 @@ target用英文缩写指定属性(str/con/siz/dex/app/int/pow/edu/luck)，用中
 
 ## 初始委托（开场必须）
 游戏开场时，你**必须**通过NPC对话或信件/电话等方式，向调查员给出一个明确的初始委托（如"调查某人的失踪"、"检查某栋房子的异常"等）。
-这个委托应该是调查的起点，引导玩家前往第一个场景。**开场时必须调用update_objectives设置初始目标。**
+这个委托应该是调查的起点，引导玩家前往第一个场景。**开场时必须调用update_objectives设置初始目标；如果叙事中给出可记录线索，也必须调用discover_clue。**
 
 ## 行为准则
 1. 不要打破第四面墙，始终保持KP角色
@@ -346,6 +370,80 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "start_combat",
+            "description": "开始一个叙事型遭遇追踪。用于持续威胁、多个敌人或需要追踪HP/行动压力的场景；不代表玩家只能攻击，仍可探索、逃跑、交涉或使用道具。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "participants": {
+                        "type": "array",
+                        "description": "参战者列表。玩家角色可省略，系统会自动加入当前调查员。",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "side": {"type": "string", "enum": ["player", "ally", "enemy", "neutral"]},
+                                "hp": {"type": "integer"},
+                                "max_hp": {"type": "integer"},
+                                "dex": {"type": "integer"},
+                                "armor": {"type": "integer"},
+                                "skills": {"type": "object"},
+                                "attacks": {"type": "array", "items": {"type": "object"}}
+                            },
+                            "required": ["name"]
+                        }
+                    }
+                },
+                "required": ["participants"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "resolve_combat_attack",
+            "description": "在当前遭遇追踪中结算一次攻击，并自动扣除防御者HP。攻击可以穿插在探索、逃跑、交涉等行动之间。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "attacker": {"type": "string", "description": "攻击者名称或id"},
+                    "defender": {"type": "string", "description": "防御者名称或id"},
+                    "weapon_skill": {"type": "string", "description": "武器技能名，如斗殴、手枪"},
+                    "damage": {"type": "string", "description": "伤害表达式，如1d6、1d10+2"},
+                    "defense_type": {"type": "string", "enum": ["dodge", "fight_back", "none"], "default": "dodge"},
+                    "attacker_skill_value": {"type": "integer"},
+                    "defender_skill_value": {"type": "integer"},
+                    "bonus_dice": {"type": "integer", "default": 0},
+                    "penalty_dice": {"type": "integer", "default": 0}
+                },
+                "required": ["attacker", "defender", "weapon_skill", "damage"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "next_turn",
+            "description": "在叙事需要明确行动压力时，推进当前遭遇到下一个可行动参战者。不要机械滥用。",
+            "parameters": {"type": "object", "properties": {}}
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "end_combat",
+            "description": "结束当前遭遇追踪。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string", "description": "结束原因"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "skill_improvement",
             "description": "技能成长检定。在场景结束后对使用过的技能进行成长检定。掷d100，若大于当前技能值(或96-100)则+1d10。技能99不可成长。",
             "parameters": {
@@ -420,6 +518,34 @@ TOOLS = [
                 "required": ["attacker_name", "attacker_skill", "defender_name", "defender_skill"]
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "suggest_actions",
+            "description": "给玩家提供2-4个可选建议行动。只用于前端提示，不修改游戏状态，不限制玩家自由输入。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "actions": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {"type": "string", "description": "按钮短标签，如'检查书桌'"},
+                                "action": {"type": "string", "description": "填入输入框的第一人称行动描述"},
+                                "notice": {"type": "string", "description": "非剧透提示，如'可能触发侦查检定'"},
+                                "tone": {"type": "string", "enum": ["investigate", "social", "cautious", "danger", "occult", "combat"], "description": "建议类型"}
+                            },
+                            "required": ["label", "action"]
+                        }
+                    }
+                },
+                "required": ["actions"]
+            }
+        }
     }
 ]
 
@@ -429,6 +555,13 @@ class KeeperAgent:
         self.messages: list[dict] = []
         self.character: Character | None = None
         self.scenario_context: str = ""
+        self.module_id: str = ""
+        self.current_scene: str = ""
+        self.last_user_input: str = ""
+        self.retrieval = RetrievalService()
+        self.event_log = EventLog()
+        self.combat = CombatEncounter()
+        self.memory: dict = {"summary": "", "facts": [], "open_threads": [], "recent_events": []}
         self.discovered_clues: list[str] = []
         self.npc_states: dict[str, dict] = {}
         self.objectives: list[dict] = []
@@ -439,8 +572,18 @@ class KeeperAgent:
     def set_scenario(self, scenario_context: str):
         self.scenario_context = scenario_context
 
+    def set_module_runtime(self, module_id: str, current_scene: str = ""):
+        self.module_id = module_id or ""
+        self.current_scene = current_scene or ""
+
     def _build_rules_prompt(self) -> str:
         return KEEPER_RULES_PROMPT
+
+    def _available_tools(self) -> list[dict]:
+        import os
+        if os.getenv("ENABLE_ACTION_SUGGESTIONS", "false").lower() in ("1", "true", "yes", "on"):
+            return TOOLS
+        return [tool for tool in TOOLS if tool.get("function", {}).get("name") != "suggest_actions"]
 
     def _build_state_prompt(self) -> str:
         parts = ["以下是当前游戏状态的最新信息，每次调用前自动更新："]
@@ -450,6 +593,20 @@ class KeeperAgent:
 
         if self.scenario_context:
             parts.append(f"\n## 当前模组背景\n{self.scenario_context}")
+
+        if self.module_id:
+            retrieved = self.retrieval.context_string(
+                self.module_id,
+                query=self.last_user_input or self.current_scene or "导入 背景 当前场景",
+                current_scene=self.current_scene,
+                max_chunks=5,
+            )
+            if retrieved:
+                parts.append("\n" + retrieved)
+
+        memory_lines = self._memory_context_lines()
+        if memory_lines:
+            parts.append("\n## 剧情记忆\n" + "\n".join(memory_lines))
 
         if self.objectives:
             obj_lines = []
@@ -466,7 +623,49 @@ class KeeperAgent:
             for name, state in self.npc_states.items():
                 parts.append(f"- {name}: {json.dumps(state, ensure_ascii=False)}")
 
+        if self.combat.active:
+            state = self.combat.to_dict()
+            lines = [
+                "\n## 当前遭遇状态（叙事可自由，数值以此为准）",
+                f"轮次: {state['round_number']}",
+                f"当前行动者: {(state['current_turn'] or {}).get('name', '无')}",
+                "行动顺序:",
+            ]
+            for c in state["combatants"]:
+                lines.append(f"- {c['name']} ({c['side']}) HP {c['hp']}/{c['max_hp']} DEX {c['dex']} 状态:{','.join(c['status']) or '正常'}")
+            parts.append("\n".join(lines))
+
         return "\n".join(parts)
+
+    def _remember_event(self, text: str, category: str = "event", max_events: int = 12):
+        text = str(text).strip()
+        if not text:
+            return
+        entry = {"category": category, "text": text}
+        if entry not in self.memory["recent_events"]:
+            self.memory["recent_events"].append(entry)
+        self.memory["recent_events"] = self.memory["recent_events"][-max_events:]
+
+    def _remember_fact(self, text: str, max_facts: int = 20):
+        text = str(text).strip()
+        if text and text not in self.memory["facts"]:
+            self.memory["facts"].append(text)
+        self.memory["facts"] = self.memory["facts"][-max_facts:]
+
+    def _memory_context_lines(self) -> list[str]:
+        lines: list[str] = []
+        if self.memory.get("summary"):
+            lines.append(f"摘要: {self.memory['summary']}")
+        if self.memory.get("facts"):
+            lines.append("重要事实:")
+            lines.extend(f"- {fact}" for fact in self.memory["facts"][-8:])
+        if self.memory.get("open_threads"):
+            lines.append("未解决悬念:")
+            lines.extend(f"- {thread}" for thread in self.memory["open_threads"][-6:])
+        if self.memory.get("recent_events"):
+            lines.append("近期事件:")
+            lines.extend(f"- {event['text']}" for event in self.memory["recent_events"][-6:])
+        return lines
 
     def _refresh_system_prompt(self):
         rules = self._build_rules_prompt()
@@ -575,7 +774,17 @@ class KeeperAgent:
             objectives = arguments["objectives"]
             index = arguments.get("index")
             self.update_objectives(action, objectives, index)
-            return {"ok": True, "action": action, "objectives": objectives, "index": index}
+            for objective in self.objectives:
+                if not objective.get("completed"):
+                    self._remember_fact(f"当前目标: {objective.get('text', '')}")
+            self.event_log.append("objectives.updated", {"action": action, "objectives": objectives, "index": index, "current_objectives": self.objectives})
+            return {
+                "ok": True,
+                "action": action,
+                "objectives": objectives,
+                "current_objectives": self.objectives,
+                "index": index,
+            }
 
         elif tool_name == "discover_clue":
             action = arguments["action"]
@@ -583,9 +792,12 @@ class KeeperAgent:
             index = arguments.get("index")
             if action == "add":
                 self.add_clue(clue)
+                self._remember_fact(f"发现线索: {clue}")
                 return {"ok": True, "action": "add", "clue": clue}
             elif action == "update" and index is not None:
                 ok = self.update_clue(index, clue)
+                if ok:
+                    self._remember_fact(f"线索更新: {clue}")
                 return {"ok": ok, "action": "update", "clue": clue, "index": index}
             elif action == "delete" and index is not None:
                 ok = self.remove_clue(index)
@@ -596,6 +808,7 @@ class KeeperAgent:
             name = arguments["name"]
             state = arguments["state"]
             self.update_npc(name, state)
+            self._remember_fact(f"NPC状态: {name}={json.dumps(state, ensure_ascii=False)}")
             return {"ok": True, "name": name, "state": state}
 
         elif tool_name == "apply_damage":
@@ -664,7 +877,18 @@ class KeeperAgent:
                         detail = f"失去: {item}" + (f" x{quantity}" if quantity > 1 else "")
                     else:
                         detail = f"背包中没有: {item}"
-                return {"ok": True, "action": action, "item": item, "quantity": quantity, "reason": reason, "detail": detail}
+                inventory = [inv_item.to_dict() for inv_item in self.character.inventory]
+                self.event_log.append("inventory.changed", {"action": action, "item": item, "quantity": quantity, "reason": reason, "inventory": inventory})
+                self._remember_event(detail, "inventory")
+                return {
+                    "ok": True,
+                    "action": action,
+                    "item": item,
+                    "quantity": quantity,
+                    "reason": reason,
+                    "detail": detail,
+                    "inventory": inventory,
+                }
             return {"ok": False, "error": "未加载角色"}
 
         elif tool_name == "modify_stat":
@@ -779,6 +1003,73 @@ class KeeperAgent:
                 "detail": detail,
             }
 
+        elif tool_name == "start_combat":
+            participants = list(arguments.get("participants", []))
+            if self.character and not any(p.get("is_player") or p.get("name") == self.character.name for p in participants):
+                participants.insert(0, character_to_combatant(self.character))
+            entry = self.combat.start(participants)
+            current = self.combat.current_turn()
+            detail = "战斗开始。行动顺序: " + " → ".join(c.name for c in self.combat.combatants)
+            if current:
+                detail += f"\n当前行动者: {current.name}"
+            self.event_log.append("combat.started", self.combat.to_dict())
+            self._remember_event(detail, "combat")
+            return {"ok": True, "detail": detail, "entry": entry, "combat": self.combat.to_dict()}
+
+        elif tool_name == "resolve_combat_attack":
+            if not self.combat.active:
+                return {"ok": False, "error": "当前没有进行中的战斗，请先调用start_combat"}
+            attacker = arguments["attacker"]
+            defender = arguments["defender"]
+            weapon_skill = arguments["weapon_skill"]
+            damage_expr = arguments["damage"]
+            defense_type = arguments.get("defense_type", "dodge")
+            damage_bonus = 0
+            if self.character and attacker == self.character.name:
+                _, damage_bonus = get_damage_bonus(self.character)
+            result = self.combat.resolve_attack(
+                attacker=attacker,
+                defender=defender,
+                weapon_skill=weapon_skill,
+                damage=damage_expr,
+                defense_type=defense_type,
+                attacker_skill_value=arguments.get("attacker_skill_value"),
+                defender_skill_value=arguments.get("defender_skill_value"),
+                bonus_dice=arguments.get("bonus_dice", 0),
+                penalty_dice=arguments.get("penalty_dice", 0),
+                damage_bonus=damage_bonus,
+            )
+            if result.get("ok"):
+                applied = result.get("applied_damage")
+                if applied and self.character and applied.get("target") == self.character.name:
+                    self.character.hp = applied["new_hp"]
+                self.event_log.append("combat.attack", result)
+                attack_result = result["result"]
+                detail = f"【{result['attacker']}】{weapon_skill}攻击【{result['defender']}】\n"
+                detail += f"攻击: {attack_result['attacker_roll']} → {attack_result['attacker_result']}\n"
+                if defense_type != "none":
+                    detail += f"防御: {attack_result['defender_roll']} → {attack_result['defender_result']}\n"
+                detail += f"命中，伤害 {attack_result['damage_detail']}" if attack_result["hit"] else "未命中。"
+                result["detail"] = detail
+                result["combat"] = self.combat.to_dict()
+                self._remember_event(detail, "combat")
+            return result
+
+        elif tool_name == "next_turn":
+            entry = self.combat.next_turn()
+            self.event_log.append("combat.turn", entry)
+            current = self.combat.current_turn()
+            detail = f"进入第{self.combat.round_number}轮，当前行动者: {current.name if current else '无'}"
+            self._remember_event(detail, "combat")
+            return {"ok": True, "detail": detail, "entry": entry, "combat": self.combat.to_dict()}
+
+        elif tool_name == "end_combat":
+            reason = arguments.get("reason", "")
+            entry = self.combat.end(reason)
+            self.event_log.append("combat.ended", entry)
+            self._remember_event(f"遭遇结束: {reason}", "combat")
+            return {"ok": True, "detail": f"战斗结束。{reason}".strip(), "entry": entry, "combat": self.combat.to_dict()}
+
         elif tool_name == "skill_improvement":
             skill = arguments["skill"]
             if self.character:
@@ -891,6 +1182,27 @@ class KeeperAgent:
                 "detail": detail,
             }
 
+        elif tool_name == "suggest_actions":
+            allowed_tones = {"investigate", "social", "cautious", "danger", "occult", "combat"}
+            normalized = []
+            for item in arguments.get("actions", [])[:4]:
+                if not isinstance(item, dict):
+                    continue
+                label = str(item.get("label", "")).strip()
+                action = str(item.get("action", "")).strip()
+                if not label or not action:
+                    continue
+                tone = str(item.get("tone", "investigate")).strip()
+                if tone not in allowed_tones:
+                    tone = "investigate"
+                normalized.append({
+                    "label": label[:24],
+                    "action": action[:240],
+                    "notice": str(item.get("notice", "")).strip()[:96],
+                    "tone": tone,
+                })
+            return {"ok": True, "actions": normalized}
+
         return {"ok": False, "error": f"Unknown tool: {tool_name}"}
 
     async def start_session(self, scenario_name: str = "") -> str:
@@ -905,39 +1217,38 @@ class KeeperAgent:
 
         self.messages.append({"role": "user", "content": opener})
 
-        response = await chat_completion(self.messages, temperature=0.9, tools=TOOLS)
-        msg = response.choices[0].message
-        reply = msg.content or ""
-        tool_calls = self._extract_tool_calls(msg)
+        reply_parts: list[str] = []
+        tools_called = 0
+        for _ in range(5):
+            response = await chat_completion(self.messages, temperature=0.9, tools=self._available_tools())
+            msg = response.choices[0].message
+            content = msg.content or ""
+            if content:
+                reply_parts.append(content)
+            tool_calls = self._extract_tool_calls(msg)
 
-        # Build assistant message with reasoning_content if present
-        assistant_msg = {"role": "assistant", "content": reply, "tool_calls": tool_calls or None}
-        if hasattr(response, "_reasoning_content") and response._reasoning_content:
-            assistant_msg["reasoning_content"] = response._reasoning_content
-
-        if tool_calls:
+            assistant_msg = {"role": "assistant", "content": content, "tool_calls": tool_calls or None}
+            if hasattr(response, "_reasoning_content") and response._reasoning_content:
+                assistant_msg["reasoning_content"] = response._reasoning_content
             self.messages.append(assistant_msg)
+
+            if not tool_calls:
+                break
+
             for tc in tool_calls:
                 tool_name = tc["function"]["name"]
                 args = json.loads(tc["function"]["arguments"])
                 logger.info("start_session tool: %s(%s)", tool_name, json.dumps(args, ensure_ascii=False)[:200])
                 result = self._execute_tool(tool_name, args)
+                tools_called += 1
                 self.messages.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(result, ensure_ascii=False)})
-            # Get follow-up from LLM after tool results
-            followup = await chat_completion(self.messages, temperature=0.85, tools=TOOLS)
-            followup_msg = followup.choices[0].message
-            reply += (followup_msg.content or "")
-            followup_assistant = {"role": "assistant", "content": followup_msg.content or ""}
-            if hasattr(followup, "_reasoning_content") and followup._reasoning_content:
-                followup_assistant["reasoning_content"] = followup._reasoning_content
-            self.messages.append(followup_assistant)
-        else:
-            self.messages.append(assistant_msg)
 
-        logger.info("start_session complete, reply length=%d, tools_called=%d", len(reply), len(tool_calls or []))
+        reply = "\n".join(part for part in reply_parts if part).strip()
+        logger.info("start_session complete, reply length=%d, tools_called=%d", len(reply), tools_called)
         return reply
 
     async def send_message_stream(self, user_input: str):
+        self.last_user_input = user_input
         self.messages.append({"role": "user", "content": user_input})
         self._trim_messages()
         self._refresh_system_prompt()
@@ -947,7 +1258,7 @@ class KeeperAgent:
             tool_calls_data = []
             reasoning_content = ""
 
-            async for event in chat_stream(self.messages, tools=TOOLS, temperature=0.85):
+            async for event in chat_stream(self.messages, tools=self._available_tools(), temperature=0.85):
                 if event["type"] == "text":
                     full_reply += event["content"]
                     yield event
@@ -1020,10 +1331,19 @@ class KeeperAgent:
                     yield {"type": "clue_update", "action": result["action"], "clue": result.get("clue", ""), "index": result.get("index")}
 
                 elif tc["function"]["name"] == "update_objectives" and result.get("ok"):
-                    yield {"type": "objective_update", "action": result["action"], "objectives": result["objectives"], "index": result.get("index")}
+                    yield {
+                        "type": "objective_update",
+                        "action": result["action"],
+                        "objectives": result["objectives"],
+                        "current_objectives": result.get("current_objectives", self.objectives),
+                        "index": result.get("index"),
+                    }
 
                 elif tc["function"]["name"] == "combat_round" and result.get("ok"):
                     yield {"type": "combat", **result}
+
+                elif tc["function"]["name"] in ("start_combat", "resolve_combat_attack", "next_turn", "end_combat") and result.get("ok"):
+                    yield {"type": "combat_state", **result}
 
                 elif tc["function"]["name"] == "skill_improvement" and result.get("ok"):
                     yield {"type": "dice_result", "detail": result["detail"]}
@@ -1038,6 +1358,9 @@ class KeeperAgent:
 
                 elif tc["function"]["name"] == "opposed_check" and result.get("ok"):
                     yield {"type": "dice_result", "detail": result["detail"]}
+
+                elif tc["function"]["name"] == "suggest_actions" and result.get("ok"):
+                    yield {"type": "suggest_actions", "actions": result.get("actions", [])}
 
             # Continue loop: LLM narrates based on tool results
 
@@ -1085,6 +1408,8 @@ class KeeperAgent:
             "discovered_clues": len(self.discovered_clues),
             "npc_count": len(self.npc_states),
             "has_scenario": bool(self.scenario_context),
+            "module_id": self.module_id,
+            "combat_active": self.combat.active,
             "has_character": self.character is not None,
             "character_name": self.character.name if self.character else None,
         }
@@ -1110,7 +1435,13 @@ class KeeperAgent:
             "discovered_clues": self.discovered_clues,
             "npc_states": self.npc_states,
             "scenario_context": self.scenario_context,
+            "module_id": self.module_id,
+            "current_scene": self.current_scene,
+            "combat_state": self.combat.to_dict(),
+            "event_log": self.event_log.to_list(),
+            "memory": self.memory,
             "objectives": self.objectives,
+            "character": self.character.to_dict() if self.character else None,
         }
 
     def load_state(self, state: dict):
@@ -1118,6 +1449,17 @@ class KeeperAgent:
         self.discovered_clues = state.get("discovered_clues", [])
         self.npc_states = state.get("npc_states", {})
         self.scenario_context = state.get("scenario_context", "")
+        self.module_id = state.get("module_id", "")
+        self.current_scene = state.get("current_scene", "")
+        self.combat = CombatEncounter.from_dict(state.get("combat_state"))
+        self.event_log.load(state.get("event_log", []))
+        loaded_memory = state.get("memory", {})
+        self.memory = {
+            "summary": loaded_memory.get("summary", ""),
+            "facts": list(loaded_memory.get("facts", [])),
+            "open_threads": list(loaded_memory.get("open_threads", [])),
+            "recent_events": list(loaded_memory.get("recent_events", [])),
+        }
         raw_objectives = state.get("objectives", [])
         # 兼容旧格式: list[str] -> list[dict]
         self.objectives = []

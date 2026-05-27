@@ -1,0 +1,17 @@
+{
+  "id": "whispers_in_the_walls",
+  "name": "墙中低语",
+  "format": "package",
+  "source_kind": "ai_generated",
+  "era": "1990s",
+  "language": "zh",
+  "schema_version": 1,
+  "created_at": "2026-05-27T11:10:09.674439",
+  "updated_at": "2026-05-27T11:10:09.674439",
+  "parser_version": 1,
+  "summary": "调查员追查一名精神失常艺术家的线索，发现洛杉矶一座废弃剧院正被无形的恶意渗透。",
+  "generator": {
+    "model": "mimo-v2.5-pro",
+    "prompt_version": "scenario_gen_v2"
+  }
+}

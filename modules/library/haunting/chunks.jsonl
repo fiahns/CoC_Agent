@@ -1,0 +1,17 @@
+{"id": "c109dc616b29416a8e0aae414d56cf6d", "title": "闹鬼的公寓", "section": "正文", "visibility": "conditional", "tags": ["正文"], "text": ""}
+{"id": "ec960e4579a0456aab127ca114ef26ee", "title": "时代", "section": "正文", "visibility": "conditional", "tags": ["正文"], "text": "1920s"}
+{"id": "f0d0c9e40ae142659110f8d22fd1ae18", "title": "地点", "section": "地点", "visibility": "conditional", "tags": ["地点"], "text": "美国，波士顿"}
+{"id": "d8f50b4541a64546abec4beb6148f86f", "title": "概要", "section": "正文", "visibility": "conditional", "tags": ["正文"], "text": "一位房东委托调查员调查他名下的一间公寓——之前的租客都声称公寓闹鬼，纷纷搬走，最后一位租客甚至被送进了精神病院。"}
+{"id": "ed8f5a8bdfd349efbd373c0563dcdd37", "title": "背景真相", "section": "背景", "visibility": "keeper_only", "tags": ["背景"], "text": "这间公寓位于波士顿的一栋老旧建筑中。实际上，公寓内住着一位名叫科巴尔(Corbitt)的邪教巫师，他在多年前假死，现在以不死之身藏匿在公寓的地下室中，用魔法控制着整栋建筑。他通过一个古老的仪式将自己与公寓绑定，能够操控公寓内的物体，甚至入侵闯入者的梦境。"}
+{"id": "33d1e1cc2a7a4cf5b287d8e11562f48d", "title": "场景", "section": "地点", "visibility": "conditional", "tags": ["地点"], "text": ""}
+{"id": "095040bf06df4a9cb3f02ac2d3369fcb", "title": "公寓外观", "section": "线索", "visibility": "conditional", "tags": ["线索"], "text": "一栋三层的红砖建筑，建于19世纪末。公寓位于二楼，窗户紧闭，窗帘拉上。周围的邻居都说这里'不太对劲'。\n线索: 建筑建于1889年；二楼窗户有时会在深夜亮起微光；附近的孩子不敢靠近这栋楼"}
+{"id": "0f6cb3c4328e411f994f283e7279d1fc", "title": "公寓内部", "section": "线索", "visibility": "conditional", "tags": ["线索"], "text": "公寓内尘封已久，家具上覆盖着白布。空气中弥漫着一股霉味和隐约的甜腻气味。地板上有一些奇怪的污渍。\n线索: 客厅墙壁上有一道隐蔽的裂缝；卧室的墙壁上有抓痕；地板下有一个暗格，里面有一把生锈的匕首"}
+{"id": "b1be677616fd411fb772b72b461a8081", "title": "地下室", "section": "线索", "visibility": "conditional", "tags": ["线索"], "text": "阴暗潮湿的地下室，空气中弥漫着腐臭味。在角落里，一具干瘪的'尸体'躺在一个石制祭坛上——这就是科巴尔。他的眼睛突然睁开。\n线索: 科巴尔的仪式日记；古代奈亚拉托提普的符号；一瓶装有不明液体的瓶子\n事件: 科巴尔醒来并攻击调查员；匕首会自动飞起攻击；调查员需要进行理智检定"}
+{"id": "e00dbdb9fd5147f6b706b6eb4ca1e0f4", "title": "NPC", "section": "NPC", "visibility": "conditional", "tags": ["NPC"], "text": ""}
+{"id": "f0ebc404758c4f698fcc14a8c9f00579", "title": "房东罗德里格斯先生", "section": "正文", "visibility": "keeper_only", "tags": ["正文"], "text": "一位焦虑的中年男子，穿着体面但显得疲惫。他是公寓的业主，急于找到闹鬼的原因。\n秘密: 他知道公寓曾有一位名叫科巴尔的租客在1918年去世，但没有深究。"}
+{"id": "3a24a6f2f27a455e92700ca1e710e3e9", "title": "邻居玛莎太太", "section": "正文", "visibility": "keeper_only", "tags": ["正文"], "text": "一位住在隔壁的老妇人，耳朵不太好但很健谈。她在这栋楼住了二十年。\n秘密: 她曾在深夜听到从那间公寓传来的低语声和奇怪的敲击声。她还看到过一个模糊的人影在公寓的窗户后面移动。"}
+{"id": "059c675ce60944e3b22621464672a647", "title": "前任租客汤姆", "section": "正文", "visibility": "keeper_only", "tags": ["正文"], "text": "一位年轻人，现在住在精神病院里。他曾经是公寓的租客，住了不到一个月就疯了。\n秘密: 他在公寓的地下室看到了科巴尔，并被一把悬浮的匕首攻击。他的日记记录了这些经历。"}
+{"id": "5a78a068333d40968bd77c9255117b77", "title": "线索", "section": "线索", "visibility": "conditional", "tags": ["线索"], "text": "- 汤姆的日记: 记录了他在公寓中的恐怖经历，提到了'那个不该活着的东西'\n- 科巴尔的仪式日记: 记录了科巴尔如何通过仪式获得不死之身，以及如何操控公寓内的物体\n- 古老的符号: 画在地下室墙上的符号，与奈亚拉托提普有关"}
+{"id": "aea324b5f4014b3da17c7659a65e9262", "title": "怪物", "section": "怪物", "visibility": "keeper_only", "tags": ["怪物"], "text": ""}
+{"id": "27e84ec14ce147aa960477d8c2dbd568", "title": "科巴尔(Corbitt)", "section": "正文", "visibility": "conditional", "tags": ["正文"], "text": "{\"name\": \"科巴尔(Corbitt)\", \"type\": \"邪教巫师/不死者\", \"hp\": 30, \"san_loss\": \"1/1d6\", \"abilities\": [\"操控物体\", \"入侵梦境\", \"悬浮匕首攻击\", \"精神控制\"], \"weakness\": \"他的仪式日记是力量的来源，摧毁日记可以削弱他\"}"}
+{"id": "1f51d4fab6944dfbbfb37bc9a9cc677c", "title": "KP备注", "section": "怪物", "visibility": "keeper_only", "tags": ["怪物"], "text": "这是一个经典的CoC入门模组，适合新手KP和玩家。节奏紧凑，包含调查、战斗和恐怖元素。建议游戏时长2-4小时。"}

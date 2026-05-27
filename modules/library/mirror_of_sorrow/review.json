@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "reviewed_at": "2026-05-26T23:10:45.127534",
+  "score": 100,
+  "status": "ready",
+  "issues": [],
+  "auto_fixes": {},
+  "metrics": {
+    "chunks": 20,
+    "scenes": 5,
+    "npcs": 4,
+    "clues": 5,
+    "scene_bound_clues": 15
+  }
+}

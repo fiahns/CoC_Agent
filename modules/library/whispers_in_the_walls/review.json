@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "reviewed_at": "2026-05-27T11:10:09.685749",
+  "score": 50,
+  "status": "needs_fix",
+  "issues": [
+    {
+      "code": "missing_entry_hook",
+      "severity": "critical",
+      "message": "Module has no entry hook; opening narration may drift.",
+      "fix": {
+        "entry_hook": "The investigator is asked to begin the inquiry at 星光剧院（正厅与舞台）."
+      }
+    },
+    {
+      "code": "missing_initial_objectives",
+      "severity": "critical",
+      "message": "Module has no initial objectives; the quest panel may start empty.",
+      "fix": {
+        "initial_objectives": [
+          "Go to 星光剧院（正厅与舞台） and look for the first lead."
+        ]
+      }
+    }
+  ],
+  "auto_fixes": {
+    "entry_hook": "The investigator is asked to begin the inquiry at 星光剧院（正厅与舞台）.",
+    "initial_objectives": [
+      "Go to 星光剧院（正厅与舞台） and look for the first lead."
+    ]
+  },
+  "metrics": {
+    "chunks": 18,
+    "scenes": 4,
+    "npcs": 3,
+    "clues": 3,
+    "scene_bound_clues": 12
+  }
+}

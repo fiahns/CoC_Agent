@@ -214,7 +214,16 @@ class Character:
         char.max_san = char.pow
         char.skills = {}
         for name, skill_data in skills_data.items():
-            char.skills[name] = CharacterSkill(**skill_data)
+            if isinstance(skill_data, int):
+                # AI生成格式: {"技能名": 总值}
+                char.skills[name] = CharacterSkill(name=name, base=skill_data)
+            elif isinstance(skill_data, dict) and "name" not in skill_data:
+                # AI生成格式: {"技能名": {"value": 总值}}
+                val = skill_data.get("value", skill_data.get("base", 0))
+                char.skills[name] = CharacterSkill(name=name, base=val)
+            else:
+                # DB存储格式: {"技能名": {"name": "技能名", "base": 50, ...}}
+                char.skills[name] = CharacterSkill(**skill_data)
         char.inventory = [InventoryItem.from_dict(item) for item in inventory_data]
         return char
 

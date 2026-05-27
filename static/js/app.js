@@ -1,3 +1,81 @@
+// Config — change API_BASE for cross-origin or packaged builds
+const API_BASE = (window.APP_CONFIG && window.APP_CONFIG.API_BASE) || '';
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[ch]));
+}
+
+function safePercent(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, n));
+}
+
+async function apiFetch(url, options = {}) {
+    const response = await fetch(API_BASE + url, options);
+    if (!response.ok) {
+        let message = `${response.status} ${response.statusText}`;
+        try {
+            const data = await response.json();
+            message = data.error || data.detail || message;
+        } catch (e) {
+            try { message = await response.text() || message; } catch (_) {}
+        }
+        throw new Error(message);
+    }
+    return response;
+}
+
+// ========== Toast & Confirm ==========
+
+function _getToastContainer() {
+    let c = document.querySelector('.toast-container');
+    if (!c) {
+        c = document.createElement('div');
+        c.className = 'toast-container';
+        document.body.appendChild(c);
+    }
+    return c;
+}
+
+function showToast(msg, type = 'info', duration = 3000) {
+    const c = _getToastContainer();
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    c.appendChild(el);
+    setTimeout(() => {
+        el.classList.add('fade-out');
+        el.addEventListener('animationend', () => el.remove());
+    }, duration);
+}
+
+function showConfirm(msg) {
+    return new Promise(resolve => {
+        const overlay = document.createElement('div');
+        overlay.className = 'confirm-overlay';
+        overlay.innerHTML = `
+            <div class="confirm-box">
+                <div class="confirm-msg">${escapeHtml(msg)}</div>
+                <div class="confirm-actions">
+                    <button class="secondary-btn" id="confirm-cancel">取消</button>
+                    <button class="primary-btn" id="confirm-ok">确定</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        overlay.querySelector('#confirm-ok').onclick = () => { overlay.remove(); resolve(true); };
+        overlay.querySelector('#confirm-cancel').onclick = () => { overlay.remove(); resolve(false); };
+        overlay.addEventListener('click', e => { if (e.target === overlay) { overlay.remove(); resolve(false); } });
+    });
+}
+
 // State
 let currentCharacter = null;
 let isStreaming = false;
@@ -63,7 +141,8 @@ document.addEventListener('keydown', () => SoundManager.ensureInit(), { once: tr
 const chatMessages = document.getElementById('chat-messages');
 const chatInput = document.getElementById('chat-input');
 const btnSend = document.getElementById('btn-send');
-const charInfo = document.getElementById('char-info');
+const suggestedActions = document.getElementById('suggested-actions');
+const charInfo = document.getElementById('char-info'); // legacy, kept for compatibility
 
 // Configure marked
 if (typeof marked !== 'undefined') {
@@ -75,18 +154,77 @@ if (typeof marked !== 'undefined') {
 
 function renderMarkdown(text) {
     if (typeof marked !== 'undefined') {
-        try { return marked.parse(text); } catch (e) { return text; }
+        try {
+            const raw = marked.parse(text || '');
+            if (typeof DOMPurify !== 'undefined') {
+                return DOMPurify.sanitize(raw, { USE_PROFILES: { html: true } });
+            }
+            return raw;
+        } catch (e) {
+            return escapeHtml(text);
+        }
     }
-    return text;
+    return escapeHtml(text);
+}
+
+function clearSuggestedActions() {
+    if (!suggestedActions) return;
+    suggestedActions.innerHTML = '';
+    suggestedActions.style.display = 'none';
+}
+
+function renderSuggestedActions(actions) {
+    if (!suggestedActions) return;
+    suggestedActions.innerHTML = '';
+    const allowedTones = new Set(['investigate', 'social', 'cautious', 'danger', 'occult', 'combat']);
+    const validActions = (Array.isArray(actions) ? actions : [])
+        .filter(item => item && item.label && item.action)
+        .slice(0, 4);
+
+    if (!validActions.length) {
+        clearSuggestedActions();
+        return;
+    }
+
+    validActions.forEach(item => {
+        const tone = allowedTones.has(item.tone) ? item.tone : 'investigate';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `suggestion-chip tone-${tone}`;
+        if (item.notice) button.title = item.notice;
+
+        const label = document.createElement('span');
+        label.className = 'suggestion-label';
+        label.textContent = item.label;
+        button.appendChild(label);
+
+        if (item.notice) {
+            const notice = document.createElement('span');
+            notice.className = 'suggestion-notice';
+            notice.textContent = item.notice;
+            button.appendChild(notice);
+        }
+
+        button.addEventListener('click', () => {
+            if (isStreaming) return;
+            chatInput.value = item.action;
+            sendMessage();
+        });
+
+        suggestedActions.appendChild(button);
+    });
+    suggestedActions.style.display = 'flex';
 }
 
 // Modal helpers
 function openModal(id) {
-    document.getElementById(id).classList.add('active');
+    const modal = document.getElementById(id);
+    if (modal) modal.classList.add('active');
 }
 
 function closeModal(id) {
     const modal = document.getElementById(id);
+    if (!modal) return;
     const content = modal.querySelector('.modal-content');
     if (content) {
         content.style.transform = 'scale(0.95)';
@@ -103,7 +241,7 @@ function closeModal(id) {
 
 // Close modal on X click
 document.querySelectorAll('.modal-close').forEach(btn => {
-    btn.addEventListener('click', () => closeModal(btn.dataset.modal));
+    btn.addEventListener('click', () => closeModal(btn.dataset.modal || btn.closest('.modal')?.id));
 });
 
 // Close modal on backdrop click
@@ -139,7 +277,7 @@ function addMessage(content, type = 'kp') {
 function addDiceResult(detail) {
     const div = document.createElement('div');
     div.className = 'message dice-result dice-entering';
-    div.innerHTML = `<span class="dice-icon">🎲</span> <span class="dice-text">${detail}</span>`;
+    div.innerHTML = `<span class="dice-icon">🎲</span> <span class="dice-text">${escapeHtml(detail)}</span>`;
     chatMessages.appendChild(div);
 
     // Trigger animation
@@ -172,7 +310,7 @@ function addToolNotify(html, type = '') {
     const icon = NOTIFY_ICONS[type] || '📌';
     const div = document.createElement('div');
     div.className = `message tool-notify ${type} notify-entering`;
-    div.innerHTML = `<span class="notify-icon">${icon}</span> ${html}`;
+    div.innerHTML = `<span class="notify-icon">${escapeHtml(icon)}</span> ${html}`;
     chatMessages.appendChild(div);
 
     // Trigger entrance animation
@@ -209,6 +347,69 @@ function removeLoadingIndicator() {
     if (el) el.remove();
 }
 
+function restoreChatFromMessages(messages) {
+    if (!Array.isArray(messages) || messages.length <= 2) return false;
+    chatMessages.innerHTML = '';
+    let restored = 0;
+
+    for (const msg of messages) {
+        if (msg.role === 'assistant' && msg.content) {
+            addMessage(msg.content, 'kp');
+            restored++;
+        } else if (msg.role === 'user' && msg.content) {
+            addMessage(msg.content, 'player');
+            restored++;
+        } else if (msg.role === 'tool' && msg.content) {
+            try {
+                const toolData = JSON.parse(msg.content);
+                if (toolData.detail) {
+                    addDiceResult(toolData.detail);
+                    restored++;
+                }
+            } catch (e) {}
+        }
+    }
+
+    if (!restored) {
+        chatMessages.innerHTML = '';
+        return false;
+    }
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+    return true;
+}
+
+async function restoreCurrentSession() {
+    try {
+        const response = await apiFetch('/api/session/state');
+        const state = await response.json();
+        const hasSession = Array.isArray(state.messages) && state.messages.length > 2;
+
+        if (state.character) {
+            currentCharacter = state.character;
+            updateCharacterPanel();
+        }
+        if (hasSession) {
+            restoreChatFromMessages(state.messages);
+            renderQuestPanel(state.objectives || []);
+            if (Array.isArray(state.discovered_clues)) {
+                const container = document.getElementById('clues-info');
+                if (container) {
+                    container.innerHTML = state.discovered_clues.length
+                        ? state.discovered_clues.map((clue, i) =>
+                            `<div class="clue-item"><span class="clue-index">${i + 1}</span>${escapeHtml(clue)}</div>`
+                          ).join('')
+                        : '<p class="no-char">暂无线索</p>';
+                }
+            } else {
+                updateCluesPanel();
+            }
+            clearSuggestedActions();
+        }
+    } catch (e) {
+        console.warn('Session restore skipped:', e);
+    }
+}
+
 async function sendMessage() {
     const text = chatInput.value.trim();
     if (!text || isStreaming) return;
@@ -216,11 +417,13 @@ async function sendMessage() {
     // Command interception
     if (text.startsWith('/')) {
         chatInput.value = '';
+        clearSuggestedActions();
         return handleCommand(text);
     }
 
     addMessage(text, 'player');
     chatInput.value = '';
+    clearSuggestedActions();
     isStreaming = true;
     btnSend.disabled = true;
 
@@ -232,11 +435,12 @@ async function sendMessage() {
     cursor.className = 'typing-cursor';
 
     try {
-        const response = await fetch('/api/session/message', {
+        const response = await apiFetch('/api/session/message', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ message: text }),
         });
+        if (!response.body) throw new Error('浏览器不支持流式响应，或服务端未返回响应体');
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -286,9 +490,9 @@ async function sendMessage() {
                             updateCharacterPanel();
                         }
                         if (data.insanity === 'temporary' && data.insanity_detail) {
-                            addToolNotify(`<span class="notify-label" style="color:var(--danger)">临时疯狂</span>${data.insanity_detail}`, 'insanity');
+                            addToolNotify(`<span class="notify-label" style="color:var(--danger)">临时疯狂</span>${escapeHtml(data.insanity_detail)}`, 'insanity');
                         } else if (data.insanity === 'indefinite' && data.insanity_detail) {
-                            addToolNotify(`<span class="notify-label" style="color:var(--danger)">永久疯狂</span>${data.insanity_detail}`, 'insanity');
+                            addToolNotify(`<span class="notify-label" style="color:var(--danger)">永久疯狂</span>${escapeHtml(data.insanity_detail)}`, 'insanity');
                         }
                     }
 
@@ -311,6 +515,9 @@ async function sendMessage() {
 
                     if (data.tool === 'inventory') {
                         addMessage(data.detail || `${data.action === 'add' ? '获得' : '失去'}: ${data.item}`, 'system');
+                        if (currentCharacter && Array.isArray(data.inventory)) {
+                            currentCharacter.inventory = data.inventory;
+                        }
                         updateCharacterPanel();
                     }
 
@@ -324,7 +531,7 @@ async function sendMessage() {
                         const clueActionLabels = {add:'新线索', update:'线索更新', delete:'线索删除'};
                         const clueLabel = clueActionLabels[data.action] || '线索';
                         const clueText = data.action === 'delete' ? `#${(data.index||0)+1}` : data.clue;
-                        addToolNotify(`<span class="notify-label">${clueLabel}</span>${clueText}`, 'clue');
+                        addToolNotify(`<span class="notify-label">${escapeHtml(clueLabel)}</span>${escapeHtml(clueText)}`, 'clue');
                         updateCluesPanel();
                     }
 
@@ -332,27 +539,48 @@ async function sendMessage() {
                         SoundManager.play('notify');
                         const actionLabel = {add:'新目标', remove:'移除', set:'更新', complete:'已完成', update:'目标更新'}[data.action] || data.action;
                         const objTexts = data.objectives.map(o => typeof o === 'string' ? o : o.text);
-                        addToolNotify(`<span class="notify-label">${actionLabel}</span>${objTexts.join('、')}`, 'objective');
-                        updateQuestPanel();
+                        addToolNotify(`<span class="notify-label">${escapeHtml(actionLabel)}</span>${escapeHtml(objTexts.join('、'))}`, 'objective');
+                        if (Array.isArray(data.current_objectives)) {
+                            renderQuestPanel(data.current_objectives);
+                        } else {
+                            updateQuestPanel();
+                        }
                     }
 
                     if (data.tool === 'combat') {
                         SoundManager.play('dice');
                         const defenseLabel = {dodge:'闪避', fight_back:'反击', none:'无防御'}[data.defense_type] || data.defense_type;
-                        let combatHtml = `<div class="combat-header-line"><strong>${data.attacker}</strong> → <strong>${data.defender}</strong></div>`;
-                        combatHtml += `<div class="combat-roll-line">攻击(${data.weapon_skill}): ${data.attacker_roll} → ${data.attacker_result}</div>`;
+                        let combatHtml = `<div class="combat-header-line"><strong>${escapeHtml(data.attacker)}</strong> → <strong>${escapeHtml(data.defender)}</strong></div>`;
+                        combatHtml += `<div class="combat-roll-line">攻击(${escapeHtml(data.weapon_skill)}): ${escapeHtml(data.attacker_roll)} → ${escapeHtml(data.attacker_result)}</div>`;
                         if (data.defense_type !== 'none') {
-                            combatHtml += `<div class="combat-roll-line">防御(${defenseLabel}): ${data.defender_roll} → ${data.defender_result}</div>`;
+                            combatHtml += `<div class="combat-roll-line">防御(${escapeHtml(defenseLabel)}): ${escapeHtml(data.defender_roll)} → ${escapeHtml(data.defender_result)}</div>`;
                         }
                         if (data.hit) {
                             SoundManager.play('damage');
-                            combatHtml += `<div class="combat-hit">命中！伤害: ${data.damage_detail}</div>`;
+                            combatHtml += `<div class="combat-hit">命中！伤害: ${escapeHtml(data.damage_detail)}</div>`;
                         } else {
                             SoundManager.play('success');
                             combatHtml += `<div class="combat-miss">未命中</div>`;
                         }
                         addToolNotify(combatHtml, 'combat');
                         if (data.hit && currentCharacter) updateCharacterPanel();
+                    }
+
+                    if (data.tool === 'combat_state') {
+                        SoundManager.play('notify');
+                        addToolNotify(`<span class="notify-label">战斗状态</span>${escapeHtml(data.detail || '战斗状态已更新')}`, 'combat');
+                        if (data.combat && currentCharacter) {
+                            const player = (data.combat.combatants || []).find(c => c.is_player || c.name === currentCharacter.name);
+                            if (player) {
+                                currentCharacter.hp = player.hp;
+                                currentCharacter.max_hp = player.max_hp;
+                                updateCharacterPanel();
+                            }
+                        }
+                    }
+
+                    if (data.tool === 'suggest_actions') {
+                        renderSuggestedActions(data.actions || []);
                     }
 
                     if (data.error) {
@@ -371,7 +599,7 @@ async function sendMessage() {
         }
     } catch (error) {
         removeLoadingIndicator();
-        kpDiv.innerHTML = `<span style="color:var(--danger)">连接错误: ${error.message}</span>`;
+        kpDiv.innerHTML = `<span style="color:var(--danger)">连接错误: ${escapeHtml(error.message)}</span>`;
         cursor.remove();
     }
 
@@ -441,7 +669,7 @@ async function handleCommand(text) {
 
     // Commands that need backend /api/command
     try {
-        const response = await fetch('/api/command', {
+        const response = await fetch(API_BASE + '/api/command', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ command: cmd, args }),
@@ -559,7 +787,7 @@ function cmdCharView() {
 async function cmdSave(args) {
     const name = args.join(' ') || '快速存档';
     try {
-        const response = await fetch('/api/session/save', {
+        const response = await fetch(API_BASE + '/api/session/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -622,24 +850,24 @@ document.getElementById('btn-new-session').addEventListener('click', async () =>
 
 async function loadScenarios() {
     try {
-        const response = await fetch('/api/scenarios');
+        const response = await apiFetch('/api/scenarios');
         const scenarios = await response.json();
         const select = document.getElementById('select-scenario');
         select.innerHTML = '<option value="">自由模式（无预设模组）</option>';
         scenarios.forEach(s => {
-            select.innerHTML += `<option value="${s.id}">${s.name} (${s.era})</option>`;
+            select.innerHTML += `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} (${escapeHtml(s.era)})</option>`;
         });
     } catch (e) {}
 }
 
 async function loadCharacterSelect() {
     try {
-        const response = await fetch('/api/characters');
+        const response = await apiFetch('/api/characters');
         const characters = await response.json();
         const select = document.getElementById('select-character');
         select.innerHTML = '<option value="">无角色（先创建角色）</option>';
         characters.forEach(c => {
-            select.innerHTML += `<option value="${c.id}">${c.name}</option>`;
+            select.innerHTML += `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`;
         });
     } catch (e) {}
 }
@@ -647,9 +875,20 @@ async function loadCharacterSelect() {
 document.getElementById('btn-start-game').addEventListener('click', async () => {
     const scenarioId = document.getElementById('select-scenario').value;
     const charId = document.getElementById('select-character').value;
+    const btn = document.getElementById('btn-start-game');
+    const status = document.getElementById('start-game-status');
+    const originalText = btn.textContent;
 
     try {
-        const response = await fetch('/api/session/start', {
+        btn.disabled = true;
+        btn.textContent = '启动中...';
+        if (status) {
+            status.textContent = scenarioId
+                ? '正在加载模组、检索背景并生成开场，请稍候...'
+                : '正在生成自由模式开场，请稍候...';
+            status.style.display = 'block';
+        }
+        const response = await apiFetch('/api/session/start', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -666,20 +905,28 @@ document.getElementById('btn-start-game').addEventListener('click', async () => 
 
         // Clear chat and show KP's opening
         chatMessages.innerHTML = '';
+        clearSuggestedActions();
         addMessage(data.reply, 'kp');
         updateQuestPanel();
         updateCluesPanel();
         closeModal('modal-new-game');
     } catch (error) {
-        alert('启动游戏失败: ' + error.message);
+        showToast('启动游戏失败: ' + error.message, 'error');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = originalText;
+        if (status) {
+            status.style.display = 'none';
+            status.textContent = '';
+        }
     }
 });
 
 document.getElementById('btn-create-char-inline').addEventListener('click', () => {
     openModal('modal-create-char');
     initSkillsEditor(null);
-    document.getElementById('skills-editor').style.display = 'none';
-    document.getElementById('btn-toggle-skills').textContent = '展开编辑';
+    document.getElementById('skills-editor').style.display = 'block';
+    document.getElementById('btn-toggle-skills').textContent = '收起编辑';
     document.getElementById('skills-import').value = '';
 });
 
@@ -687,7 +934,7 @@ document.getElementById('btn-create-char-inline').addEventListener('click', () =
 
 document.getElementById('btn-roll-attrs').addEventListener('click', async () => {
     try {
-        const response = await fetch('/api/characters/roll', { method: 'POST' });
+        const response = await fetch(API_BASE + '/api/characters/roll', { method: 'POST' });
         const data = await response.json();
         document.getElementById('attr-str').value = data.str_;
         document.getElementById('attr-con').value = data.con;
@@ -714,7 +961,7 @@ document.getElementById('btn-ai-generate').addEventListener('click', async () =>
     status.style.color = 'var(--text-dim)';
 
     try {
-        const response = await fetch('/api/characters/generate', {
+        const response = await fetch(API_BASE + '/api/characters/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ description: desc }),
@@ -816,8 +1063,8 @@ function renderSkillsGrid() {
     const sorted = Object.entries(skillsEditorData).sort((a, b) => a[0].localeCompare(b[0], 'zh'));
     grid.innerHTML = sorted.map(([name, val]) => `
         <div class="skill-item">
-            <label title="${name}">${name}</label>
-            <input type="number" class="skill-input" data-skill="${name}" value="${val}" min="0" max="99">
+            <label title="${escapeHtml(name)}">${escapeHtml(name)}</label>
+            <input type="number" class="skill-input" data-skill="${escapeHtml(name)}" value="${escapeHtml(val)}" min="0" max="99">
         </div>
     `).join('');
 }
@@ -972,6 +1219,21 @@ document.getElementById('btn-import-st').addEventListener('click', () => {
     addMessage(`导入成功: ${attrCount} 项属性, ${skillCount} 项技能`, 'system');
 });
 
+// --- Clear Character Form ---
+
+document.getElementById('btn-clear-char').addEventListener('click', () => {
+    const modal = document.getElementById('modal-create-char');
+    modal.querySelectorAll('input[type="text"], input[type="number"], textarea').forEach(el => {
+        el.value = el.tagName === 'INPUT' && el.type === 'number' ? '0' : '';
+    });
+    modal.querySelectorAll('select').forEach(el => el.selectedIndex = 0);
+    // Reinitialize skills editor with defaults
+    initSkillsEditor(null);
+    document.getElementById('skills-editor').style.display = 'block';
+    document.getElementById('btn-toggle-skills').textContent = '收起编辑';
+    document.getElementById('skills-import').value = '';
+});
+
 // --- Save Character ---
 
 document.getElementById('btn-save-char').addEventListener('click', async () => {
@@ -1014,7 +1276,7 @@ document.getElementById('btn-save-char').addEventListener('click', async () => {
         const existingId = currentCharacter?.id;
         const url = existingId ? `/api/characters/${existingId}` : '/api/characters';
         const method = existingId ? 'PUT' : 'POST';
-        const response = await fetch(url, {
+        const response = await apiFetch(url, {
             method,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(charData),
@@ -1031,7 +1293,7 @@ document.getElementById('btn-save-char').addEventListener('click', async () => {
             document.getElementById('select-character').value = currentCharacter.id;
         }
     } catch (error) {
-        alert('保存角色失败: ' + error.message);
+        showToast('保存角色失败: ' + error.message, 'error');
     }
 });
 
@@ -1072,8 +1334,8 @@ document.getElementById('btn-character').addEventListener('click', () => {
         initSkillsEditor(null);
     }
     // Reset editor visibility
-    document.getElementById('skills-editor').style.display = 'none';
-    document.getElementById('btn-toggle-skills').textContent = '展开编辑';
+    document.getElementById('skills-editor').style.display = 'block';
+    document.getElementById('btn-toggle-skills').textContent = '收起编辑';
     document.getElementById('skills-import').value = '';
 });
 
@@ -1115,50 +1377,41 @@ function updateCharacterPanel() {
     }
 
     const c = currentCharacter;
-    const hpPct = Math.max(0, (c.hp / c.max_hp) * 100);
-    const mpPct = Math.max(0, (c.mp / c.max_mp) * 100);
-    const sanPct = Math.max(0, (c.san / c.max_san) * 100);
+    const hpPct = safePercent((c.hp / c.max_hp) * 100);
+    const mpPct = safePercent((c.mp / c.max_mp) * 100);
+    const sanPct = safePercent((c.san / c.max_san) * 100);
+
+    const attrs = [
+        ['STR', c.str_], ['CON', c.con], ['SIZ', c.siz], ['DEX', c.dex],
+        ['INT', c.int_], ['POW', c.pow], ['EDU', c.edu], ['LUCK', c.luck],
+        ['DB', calcDB(c.str_ + c.siz)], ['闪避', Math.floor(c.dex / 2)],
+    ];
 
     charInfo.innerHTML = `
         <div class="char-status">
-            <div class="char-name">${c.name}</div>
-            <div class="char-occupation">${c.occupation || '未知职业'} · ${c.age}岁</div>
-            <div class="stat-bars">
-                <div class="stat-bar">
-                    <span class="stat-label">HP</span>
-                    <div class="stat-bar-bg"><div class="stat-bar-fill hp" style="width:${hpPct}%"></div></div>
-                    <span class="stat-value">${c.hp}/${c.max_hp}</span>
-                </div>
-                <div class="stat-bar">
-                    <span class="stat-label">MP</span>
-                    <div class="stat-bar-bg"><div class="stat-bar-fill mp" style="width:${mpPct}%"></div></div>
-                    <span class="stat-value">${c.mp}/${c.max_mp}</span>
-                </div>
-                <div class="stat-bar">
-                    <span class="stat-label">SAN</span>
-                    <div class="stat-bar-bg"><div class="stat-bar-fill san" style="width:${sanPct}%"></div></div>
-                    <span class="stat-value">${c.san}/${c.max_san}</span>
-                </div>
+            <div class="char-name">${escapeHtml(c.name)}</div>
+            <div class="char-meta">${escapeHtml(c.occupation || '')} · ${escapeHtml(c.age)}岁</div>
+            <div class="stat-bar">
+                <span class="stat-bar-label">HP</span>
+                <div class="stat-bar-track"><div class="stat-bar-fill hp" style="width:${hpPct}%"></div></div>
+                <span class="stat-bar-val">${escapeHtml(c.hp)}/${escapeHtml(c.max_hp)}</span>
+            </div>
+            <div class="stat-bar">
+                <span class="stat-bar-label">MP</span>
+                <div class="stat-bar-track"><div class="stat-bar-fill mp" style="width:${mpPct}%"></div></div>
+                <span class="stat-bar-val">${escapeHtml(c.mp)}/${escapeHtml(c.max_mp)}</span>
+            </div>
+            <div class="stat-bar">
+                <span class="stat-bar-label">SAN</span>
+                <div class="stat-bar-track"><div class="stat-bar-fill san" style="width:${sanPct}%"></div></div>
+                <span class="stat-bar-val">${escapeHtml(c.san)}/${escapeHtml(c.max_san)}</span>
+            </div>
+            <div class="attr-mini">
+                ${attrs.map(([l, v]) => `<span><b>${escapeHtml(l)}</b> ${escapeHtml(v)}</span>`).join('')}
             </div>
         </div>
-        <div class="attrs-mini">
-            <div class="attr-mini-item"><span class="attr-mini-label">STR</span><span>${c.str_}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">CON</span><span>${c.con}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">SIZ</span><span>${c.siz}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">DEX</span><span>${c.dex}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">APP</span><span>${c.app}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">INT</span><span>${c.int_}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">POW</span><span>${c.pow}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">EDU</span><span>${c.edu}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">LUCK</span><span>${c.luck}</span></div>
-        </div>
-        <div class="attrs-mini" style="border-top:1px solid var(--border);padding-top:6px;margin-top:4px">
-            <div class="attr-mini-item"><span class="attr-mini-label">DB</span><span>${calcDB(c.str_ + c.siz)}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">体格</span><span>${calcBuild(c.str_ + c.siz)}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">移动力</span><span>${calcMove(c.dex, c.str_, c.siz, c.age)}</span></div>
-            <div class="attr-mini-item"><span class="attr-mini-label">闪避</span><span>${Math.floor(c.dex / 2)}</span></div>
-        </div>
     `;
+
     updateInventoryPanel();
     updateQuestPanel();
     updateCluesPanel();
@@ -1166,23 +1419,28 @@ function updateCharacterPanel() {
 
 // ========== Quest Panel ==========
 
+function renderQuestPanel(objectives) {
+    const container = document.getElementById('quest-info');
+    if (!container) return;
+    if (objectives && objectives.length > 0) {
+        container.innerHTML = objectives.map((obj) => {
+            const text = typeof obj === 'string' ? obj : obj.text;
+            const completed = typeof obj === 'object' && obj.completed;
+            const cls = completed ? 'quest-item completed' : 'quest-item';
+            return `<div class="${cls}">${escapeHtml(text)}</div>`;
+        }).join('');
+    } else {
+        container.innerHTML = '<p class="no-char">暂无委托</p>';
+    }
+}
+
 async function updateQuestPanel() {
     const container = document.getElementById('quest-info');
     if (!container) return;
     try {
-        const response = await fetch('/api/session/quest');
+        const response = await apiFetch('/api/session/quest');
         const data = await response.json();
-
-        if (data.objectives && data.objectives.length > 0) {
-            container.innerHTML = data.objectives.map((obj, i) => {
-                const text = typeof obj === 'string' ? obj : obj.text;
-                const completed = typeof obj === 'object' && obj.completed;
-                const cls = completed ? 'quest-item completed' : 'quest-item';
-                return `<div class="${cls}">${text}</div>`;
-            }).join('');
-        } else {
-            container.innerHTML = '<p class="no-char">暂无委托</p>';
-        }
+        renderQuestPanel(data.objectives || []);
     } catch (e) {}
 }
 
@@ -1190,12 +1448,12 @@ async function updateCluesPanel() {
     const container = document.getElementById('clues-info');
     if (!container) return;
     try {
-        const response = await fetch('/api/session/quest');
+        const response = await apiFetch('/api/session/quest');
         const data = await response.json();
 
         if (data.clues && data.clues.length > 0) {
             container.innerHTML = data.clues.map((clue, i) =>
-                `<div class="clue-item"><span class="clue-num">${i + 1}</span>${clue}</div>`
+                `<div class="clue-item"><span class="clue-num">${i + 1}</span>${escapeHtml(clue)}</div>`
             ).join('');
         } else {
             container.innerHTML = '<p class="no-char">暂无线索</p>';
@@ -1214,10 +1472,10 @@ function updateInventoryPanel() {
     const items = currentCharacter.inventory;
     container.innerHTML = `<div class="inv-list">${
         items.map(item => `
-            <div class="inv-item" data-name="${item.name}">
-                <span class="inv-item-name" title="${item.description || item.name}">${item.name}</span>
-                <span class="inv-item-qty">${item.quantity > 1 ? 'x' + item.quantity : ''}</span>
-                <button class="inv-item-del" data-name="${item.name}" title="丢弃">&times;</button>
+            <div class="inv-item" data-name="${escapeHtml(item.name)}">
+                <span class="inv-item-name" title="${escapeHtml(item.description || item.name)}">${escapeHtml(item.name)}</span>
+                <span class="inv-item-qty">${item.quantity > 1 ? 'x' + escapeHtml(item.quantity) : ''}</span>
+                <button class="inv-item-del" data-name="${escapeHtml(item.name)}" title="丢弃">&times;</button>
             </div>
         `).join('')
     }</div>`;
@@ -1227,7 +1485,7 @@ function updateInventoryPanel() {
             const name = btn.dataset.name;
             if (!currentCharacter || !currentCharacter.id) return;
             try {
-                const response = await fetch(`/api/characters/${currentCharacter.id}/inventory/${encodeURIComponent(name)}`, {
+                const response = await apiFetch(`/api/characters/${currentCharacter.id}/inventory/${encodeURIComponent(name)}`, {
                     method: 'DELETE',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ quantity: 1 }),
@@ -1247,7 +1505,7 @@ document.getElementById('btn-inv-add').addEventListener('click', async () => {
     if (!name || !currentCharacter || !currentCharacter.id) return;
     const qty = parseInt(qtyInput.value) || 1;
     try {
-        const response = await fetch(`/api/characters/${currentCharacter.id}/inventory`, {
+        const response = await apiFetch(`/api/characters/${currentCharacter.id}/inventory`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name, quantity: qty }),
@@ -1283,7 +1541,7 @@ document.getElementById('btn-save').addEventListener('click', () => {
 document.getElementById('btn-confirm-save').addEventListener('click', async () => {
     const name = document.getElementById('save-name').value || '未命名存档';
     try {
-        const response = await fetch('/api/session/save', {
+        const response = await fetch(API_BASE + '/api/session/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1292,10 +1550,10 @@ document.getElementById('btn-confirm-save').addEventListener('click', async () =
             }),
         });
         const data = await response.json();
-        alert(`存档成功！ID: ${data.id}`);
+        showToast(`存档成功！ID: ${data.id}`, 'success');
         closeModal('modal-save');
     } catch (error) {
-        alert('存档失败: ' + error.message);
+        showToast('存档失败: ' + error.message, 'error');
     }
 });
 
@@ -1307,7 +1565,7 @@ document.getElementById('btn-load').addEventListener('click', async () => {
 async function loadSaveList() {
     const container = document.getElementById('save-list');
     try {
-        const response = await fetch('/api/sessions');
+        const response = await apiFetch('/api/sessions');
         const sessions = await response.json();
 
         if (sessions.length === 0) {
@@ -1318,8 +1576,8 @@ async function loadSaveList() {
         container.innerHTML = sessions.map(s => `
             <div class="save-item" data-id="${s.id}">
                 <div class="save-item-info">
-                    <div class="save-item-name">${s.name}</div>
-                    <div class="save-item-date">${new Date(s.created_at).toLocaleString()}</div>
+                    <div class="save-item-name">${escapeHtml(s.name)}</div>
+                    <div class="save-item-date">${escapeHtml(new Date(s.created_at).toLocaleString())}</div>
                 </div>
                 <button class="save-item-delete" data-id="${s.id}">删除</button>
             </div>
@@ -1331,7 +1589,7 @@ async function loadSaveList() {
                 if (e.target.classList.contains('save-item-delete')) return;
                 const sessionId = item.dataset.id;
                 try {
-                    const response = await fetch('/api/session/load', {
+                    const response = await apiFetch('/api/session/load', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ session_id: parseInt(sessionId) }),
@@ -1343,21 +1601,12 @@ async function loadSaveList() {
                     } else {
                         addMessage('存档未包含角色数据', 'system');
                     }
-                    // Restore chat from messages
-                    chatMessages.innerHTML = '';
-                    const messages = data.session.keeper_state.messages || [];
-                    for (const msg of messages) {
-                        if (msg.role === 'assistant') {
-                            addMessage(msg.content, 'kp');
-                        } else if (msg.role === 'user') {
-                            addMessage(msg.content, 'player');
-                        }
-                    }
+                    restoreChatFromMessages(data.session.keeper_state.messages || []);
                     updateQuestPanel();
                     updateCluesPanel();
                     closeModal('modal-load');
                 } catch (error) {
-                    alert('读档失败: ' + error.message);
+                    showToast('读档失败: ' + error.message, 'error');
                 }
             });
         });
@@ -1366,13 +1615,13 @@ async function loadSaveList() {
         container.querySelectorAll('.save-item-delete').forEach(btn => {
             btn.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                if (!confirm('确定删除此存档？')) return;
+                if (!await showConfirm('确定删除此存档？')) return;
                 const sessionId = btn.dataset.id;
                 try {
-                    await fetch(`/api/sessions/${sessionId}`, { method: 'DELETE' });
+                    await fetch(API_BASE + `/api/sessions/${sessionId}`, { method: 'DELETE' });
                     await loadSaveList();
                 } catch (error) {
-                    alert('删除失败');
+                    showToast('删除失败', 'error');
                 }
             });
         });
@@ -1380,6 +1629,329 @@ async function loadSaveList() {
         container.innerHTML = '<p style="color:var(--danger)">加载失败</p>';
     }
 }
+
+// ========== Character & Module Management ==========
+
+document.getElementById('btn-manage-chars').addEventListener('click', async () => {
+    openModal('modal-manage-chars');
+    await loadManageCharsList();
+});
+
+document.getElementById('btn-manage-modules').addEventListener('click', async () => {
+    openModal('modal-manage-modules');
+    await loadManageModulesList();
+});
+
+document.getElementById('btn-settings').addEventListener('click', async () => {
+    openModal('modal-settings');
+    try {
+        const res = await fetch(API_BASE + '/api/config');
+        const cfg = await res.json();
+        document.getElementById('cfg-api-key').value = cfg.DEEPSEEK_API_KEY || '';
+        document.getElementById('cfg-base-url').value = cfg.DEEPSEEK_BASE_URL || '';
+        document.getElementById('cfg-model').value = cfg.DEEPSEEK_MODEL || '';
+        document.getElementById('cfg-action-suggestions').checked = ['1', 'true', 'yes', 'on'].includes(String(cfg.ENABLE_ACTION_SUGGESTIONS || '').toLowerCase());
+    } catch (e) {
+        showToast('加载设置失败', 'error');
+    }
+});
+
+document.getElementById('btn-save-settings').addEventListener('click', async () => {
+    const cfg = {
+        DEEPSEEK_API_KEY: document.getElementById('cfg-api-key').value.trim(),
+        DEEPSEEK_BASE_URL: document.getElementById('cfg-base-url').value.trim(),
+        DEEPSEEK_MODEL: document.getElementById('cfg-model').value.trim(),
+        ENABLE_ACTION_SUGGESTIONS: document.getElementById('cfg-action-suggestions').checked ? 'true' : 'false',
+    };
+    try {
+        const res = await fetch(API_BASE + '/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(cfg),
+        });
+        const data = await res.json();
+        if (data.ok) {
+            showToast('设置已保存', 'success');
+            closeModal('modal-settings');
+        } else {
+            showToast('保存失败', 'error');
+        }
+    } catch (e) {
+        showToast('保存设置失败: ' + e.message, 'error');
+    }
+});
+
+async function loadManageCharsList() {
+    const container = document.getElementById('manage-chars-list');
+    try {
+        const res = await apiFetch('/api/characters');
+        const chars = await res.json();
+        if (!chars.length) {
+            container.innerHTML = '<div class="manage-empty">暂无角色</div>';
+            return;
+        }
+        container.innerHTML = chars.map(c => `
+            <div class="manage-item" data-id="${c.id}">
+                <div class="manage-item-header">
+                    <span class="manage-item-title">${escapeHtml(c.name)}</span>
+                    <span class="manage-item-meta">${escapeHtml(c.created_at || '')}</span>
+                </div>
+                <div class="manage-item-actions">
+                    <button class="manage-btn js-edit-char" data-id="${escapeHtml(c.id)}">编辑</button>
+                    <button class="manage-btn danger js-delete-char" data-id="${escapeHtml(c.id)}">删除</button>
+                </div>
+            </div>
+        `).join('');
+        container.querySelectorAll('.js-edit-char').forEach(btn => {
+            btn.addEventListener('click', () => editCharFromManage(parseInt(btn.dataset.id)));
+        });
+        container.querySelectorAll('.js-delete-char').forEach(btn => {
+            btn.addEventListener('click', () => deleteCharFromManage(parseInt(btn.dataset.id)));
+        });
+    } catch (e) {
+        container.innerHTML = '<div class="manage-empty">加载失败</div>';
+    }
+}
+
+async function editCharFromManage(charId) {
+    try {
+        const res = await apiFetch(`/api/characters/${charId}`);
+        const char = await res.json();
+        if (char.error) { showToast(char.error, 'error'); return; }
+        closeModal('modal-manage-chars');
+        currentCharacter = char;
+        currentCharacter.id = charId;
+        document.getElementById('btn-character').click();
+    } catch (e) {
+        showToast('加载角色失败', 'error');
+    }
+}
+
+async function deleteCharFromManage(charId) {
+    if (!await showConfirm('确定删除此角色？')) return;
+    try {
+        await fetch(API_BASE + `/api/characters/${charId}`, { method: 'DELETE' });
+        if (currentCharacter && currentCharacter.id === charId) {
+            currentCharacter = null;
+            updateCharacterPanel();
+        }
+        await loadManageCharsList();
+    } catch (e) {
+        showToast('删除失败', 'error');
+    }
+}
+
+async function loadManageModulesList() {
+    const container = document.getElementById('manage-modules-list');
+    try {
+        const res = await apiFetch('/api/modules');
+        const modules = await res.json();
+        if (!modules.length) {
+            container.innerHTML = '<div class="manage-empty">暂无模组</div>';
+            return;
+        }
+        container.innerHTML = modules.map(m => `
+            <div class="manage-item" data-id="${escapeHtml(m.id)}">
+                <div class="manage-item-header">
+                    <span class="manage-item-title">${escapeHtml(m.name)}</span>
+                    <span class="manage-item-meta">${escapeHtml(moduleSourceLabel(m.source_kind))} · ${escapeHtml(m.era || '')}${m.location ? ' · ' + escapeHtml(m.location) : ''}</span>
+                </div>
+                ${renderModuleReviewBadge(m.review)}
+                <div class="manage-item-desc">${escapeHtml(m.summary || '')}</div>
+                <div class="manage-item-actions">
+                    <button class="manage-btn js-view-module" data-id="${escapeHtml(m.id)}">详情</button>
+                    <button class="manage-btn js-review-module" data-id="${escapeHtml(m.id)}">Review</button>
+                    ${m.review && m.review.status === 'needs_fix' ? `<button class="manage-btn js-apply-review" data-id="${escapeHtml(m.id)}">一键修复</button>` : ''}
+                    <button class="manage-btn js-reindex-module" data-id="${escapeHtml(m.id)}">重建索引</button>
+                    <button class="manage-btn danger js-delete-module" data-id="${escapeHtml(m.id)}">删除</button>
+                </div>
+            </div>
+        `).join('');
+        container.querySelectorAll('.js-view-module').forEach(btn => {
+            btn.addEventListener('click', () => viewModuleDetails(btn.dataset.id));
+        });
+        container.querySelectorAll('.js-review-module').forEach(btn => {
+            btn.addEventListener('click', () => reviewModuleFromManage(btn.dataset.id));
+        });
+        container.querySelectorAll('.js-apply-review').forEach(btn => {
+            btn.addEventListener('click', () => applyModuleReviewFixes(btn.dataset.id));
+        });
+        container.querySelectorAll('.js-reindex-module').forEach(btn => {
+            btn.addEventListener('click', () => reindexModule(btn.dataset.id));
+        });
+        container.querySelectorAll('.js-delete-module').forEach(btn => {
+            btn.addEventListener('click', () => deleteModuleFromManage(btn.dataset.id));
+        });
+    } catch (e) {
+        container.innerHTML = '<div class="manage-empty">加载失败</div>';
+    }
+}
+
+function renderModuleReviewBadge(review) {
+    if (!review || review.score === undefined) {
+        return '<div class="module-review-badge muted">未评审</div>';
+    }
+    const score = Number(review.score) || 0;
+    const cls = score >= 80 ? 'ready' : score >= 55 ? 'warn' : 'bad';
+    const issueCount = (review.issues || []).length;
+    return `<div class="module-review-badge ${cls}">Review ${score}/100 · ${issueCount} 个问题</div>`;
+}
+
+function moduleSourceLabel(sourceKind) {
+    return {
+        ai_generated: 'AI生成',
+        text_import: '文本导入',
+        json_import: 'JSON导入',
+        legacy_json: '旧版迁移',
+    }[sourceKind] || '模组包';
+}
+
+async function viewModuleDetails(moduleId) {
+    try {
+        const res = await apiFetch(`/api/modules/${moduleId}`);
+        const data = await res.json();
+        const manifest = data.manifest || {};
+        const structured = data.structured || {};
+        const entities = data.entities || {};
+        const review = data.review || {};
+        const detail = [
+            `名称: ${manifest.name || moduleId}`,
+            `来源: ${moduleSourceLabel(manifest.source_kind)}`,
+            `时代: ${manifest.era || ''}`,
+            `分块数: ${data.chunk_count || 0}`,
+            `Review: ${review.score ?? '未评审'}/100 (${review.status || 'unknown'})`,
+            '',
+            `概要: ${structured.summary || manifest.summary || '无'}`,
+            `NPC: ${(entities.npcs || []).length}`,
+            `地点/场景: ${(entities.locations || []).length}`,
+            `线索: ${(entities.clues || []).length}`,
+            `怪物: ${(entities.monsters || []).length}`,
+        ].join('\n');
+        addMessage(detail, 'system');
+        showToast('模组详情已输出到日志', 'info');
+    } catch (e) {
+        showToast('加载模组详情失败: ' + e.message, 'error');
+    }
+}
+
+async function reviewModuleFromManage(moduleId) {
+    try {
+        const res = await apiFetch(`/api/modules/${moduleId}/review`, { method: 'POST' });
+        const data = await res.json();
+        const review = data.review || {};
+        const issues = (review.issues || []).map(issue =>
+            `- [${issue.severity}] ${issue.code}: ${issue.message}`
+        ).join('\n') || '无明显问题';
+        addMessage(`模组 Review: ${moduleId}\n评分: ${review.score}/100\n状态: ${review.status}\n\n${issues}`, 'system');
+        await loadManageModulesList();
+    } catch (e) {
+        showToast('Review失败: ' + e.message, 'error');
+    }
+}
+
+async function applyModuleReviewFixes(moduleId) {
+    try {
+        const res = await apiFetch(`/api/modules/${moduleId}/apply-review-fixes`, { method: 'POST' });
+        const data = await res.json();
+        showToast(`已应用自动修复，当前评分 ${data.review?.score ?? '未知'}/100`, 'success');
+        await loadManageModulesList();
+    } catch (e) {
+        showToast('自动修复失败: ' + e.message, 'error');
+    }
+}
+
+async function reindexModule(moduleId) {
+    try {
+        const res = await apiFetch(`/api/modules/${moduleId}/reindex`, { method: 'POST' });
+        const data = await res.json();
+        showToast(`索引已重建：${data.chunk_count || 0} 个片段`, 'success');
+        await loadManageModulesList();
+    } catch (e) {
+        showToast('重建索引失败: ' + e.message, 'error');
+    }
+}
+
+async function deleteModuleFromManage(moduleId) {
+    if (!await showConfirm('确定删除此模组？')) return;
+    try {
+        await apiFetch(`/api/modules/${moduleId}`, { method: 'DELETE' });
+        await loadManageModulesList();
+    } catch (e) {
+        showToast('删除失败', 'error');
+    }
+}
+
+document.getElementById('btn-open-import-text').addEventListener('click', () => {
+    openModal('modal-import-text-module');
+});
+
+function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            const result = String(reader.result || '');
+            resolve(result.includes(',') ? result.split(',')[1] : result);
+        };
+        reader.onerror = () => reject(reader.error || new Error('文件读取失败'));
+        reader.readAsDataURL(file);
+    });
+}
+
+document.getElementById('btn-extract-pdf').addEventListener('click', async () => {
+    const fileInput = document.getElementById('import-module-pdf');
+    const status = document.getElementById('pdf-import-status');
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) {
+        showToast('请先选择 PDF 文件', 'warning');
+        return;
+    }
+    try {
+        status.textContent = '正在提取 PDF 文字...';
+        const pdfBase64 = await readFileAsBase64(file);
+        const res = await apiFetch('/api/modules/extract-pdf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: file.name, pdf_base64: pdfBase64 }),
+        });
+        const data = await res.json();
+        document.getElementById('import-module-text').value = data.source_text || '';
+        if (!document.getElementById('import-module-name').value.trim()) {
+            document.getElementById('import-module-name').value = file.name.replace(/\.pdf$/i, '');
+        }
+        status.textContent = `已提取 ${data.char_count || 0} 个字符，可继续点击导入。`;
+    } catch (e) {
+        status.textContent = '';
+        showToast('PDF提取失败: ' + e.message, 'error');
+    }
+});
+
+document.getElementById('btn-confirm-import-text').addEventListener('click', async () => {
+    const name = document.getElementById('import-module-name').value.trim();
+    const era = document.getElementById('import-module-era').value.trim() || '1920s';
+    const sourceText = document.getElementById('import-module-text').value.trim();
+    if (!name || !sourceText) {
+        showToast('请填写模组名称和正文', 'warning');
+        return;
+    }
+    try {
+        const res = await apiFetch('/api/modules/import-text', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, era, source_text: sourceText }),
+        });
+        const data = await res.json();
+        showToast(`导入成功：${data.chunk_count || 0} 个片段`, 'success');
+        closeModal('modal-import-text-module');
+        document.getElementById('import-module-name').value = '';
+        document.getElementById('import-module-text').value = '';
+        document.getElementById('import-module-pdf').value = '';
+        document.getElementById('pdf-import-status').textContent = '';
+        await loadManageModulesList();
+        await loadScenarios();
+    } catch (e) {
+        showToast('导入失败: ' + e.message, 'error');
+    }
+});
 
 // ========== Dice ==========
 
@@ -1406,7 +1978,7 @@ document.getElementById('btn-sound').addEventListener('click', () => {
 
 async function rollDice(expression) {
     try {
-        const response = await fetch('/api/dice/roll', {
+        const response = await fetch(API_BASE + '/api/dice/roll', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ expression }),
@@ -1442,7 +2014,7 @@ document.getElementById('btn-generate').addEventListener('click', async () => {
     status.style.color = 'var(--accent)';
 
     try {
-        const response = await fetch('/api/scenarios/generate', {
+        const response = await fetch(API_BASE + '/api/scenarios/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -1491,7 +2063,7 @@ document.querySelectorAll('.gm-tab-btn').forEach(btn => {
 
 async function loadGMData() {
     try {
-        const response = await fetch('/api/gm/state');
+        const response = await apiFetch('/api/gm/state');
         const data = await response.json();
 
         // Tab 1: Character stats
@@ -1511,16 +2083,16 @@ async function loadGMData() {
             ];
             document.getElementById('gm-attrs-grid').innerHTML = attrs.map(([key, label, val]) => `
                 <div class="attr-item">
-                    <label>${label}</label>
-                    <input type="number" id="gm-attr-${key}" value="${val}" min="15" max="99">
+                    <label>${escapeHtml(label)}</label>
+                    <input type="number" id="gm-attr-${escapeHtml(key)}" value="${escapeHtml(val)}" min="15" max="99">
                 </div>
             `).join('');
 
             const skills = Object.values(c.skills).filter(s => s.total > 0).sort((a, b) => b.total - a.total);
             document.getElementById('gm-skills-grid').innerHTML = skills.map(s => `
                 <div class="skill-item">
-                    <label title="${s.name}">${s.name}</label>
-                    <input type="number" class="gm-skill-input" data-skill="${s.name}" value="${s.total}" min="0" max="99">
+                    <label title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</label>
+                    <input type="number" class="gm-skill-input" data-skill="${escapeHtml(s.name)}" value="${escapeHtml(s.total)}" min="0" max="99">
                 </div>
             `).join('');
         }
@@ -1541,13 +2113,13 @@ async function loadGMData() {
         } else {
             cluesDiv.innerHTML = data.clues.map((c, i) => `
                 <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 8px;background:var(--bg-dark);border-radius:4px;margin-bottom:4px;font-size:12px">
-                    <span style="color:var(--text-dim)">${i + 1}. ${c}</span>
+                    <span style="color:var(--text-dim)">${i + 1}. ${escapeHtml(c)}</span>
                     <button class="gm-rmclue-btn" data-index="${i}" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:14px">&times;</button>
                 </div>
             `).join('');
             cluesDiv.querySelectorAll('.gm-rmclue-btn').forEach(btn => {
                 btn.addEventListener('click', async () => {
-                    await fetch('/api/command', {
+                    await fetch(API_BASE + '/api/command', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ command: 'rmclue', args: [btn.dataset.index] }),
@@ -1564,8 +2136,8 @@ async function loadGMData() {
         } else {
             npcsDiv.innerHTML = npcEntries.map(([name, state]) => `
                 <div style="padding:4px 8px;background:var(--bg-dark);border-radius:4px;margin-bottom:4px;font-size:12px">
-                    <span style="color:var(--accent);font-weight:600">${name}</span>:
-                    <span style="color:var(--text-dim)">${JSON.stringify(state)}</span>
+                    <span style="color:var(--accent);font-weight:600">${escapeHtml(name)}</span>:
+                    <span style="color:var(--text-dim)">${escapeHtml(JSON.stringify(state))}</span>
                 </div>
             `).join('');
         }
@@ -1596,7 +2168,7 @@ document.getElementById('gm-save-char').addEventListener('click', async () => {
     });
 
     try {
-        const response = await fetch('/api/gm/set-stats', {
+        const response = await fetch(API_BASE + '/api/gm/set-stats', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(stats),
@@ -1626,7 +2198,7 @@ document.getElementById('gm-heal-btn').addEventListener('click', () => {
 document.getElementById('gm-inject-btn').addEventListener('click', async () => {
     const text = document.getElementById('gm-inject-text').value.trim();
     if (!text) return;
-    await fetch('/api/command', {
+    await fetch(API_BASE + '/api/command', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ command: 'inject', args: text.split(/\s+/) }),
@@ -1644,7 +2216,7 @@ document.getElementById('gm-force-btn').addEventListener('click', async () => {
         critical: '大成功', extreme: '极难成功', hard: '困难成功',
         normal: '普通成功', failure: '失败', fumble: '大失败',
     };
-    await fetch('/api/session/dice-result', {
+    await fetch(API_BASE + '/api/session/dice-result', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ result: `[强制]${skill}检定: ${resultLabels[result]}（GM强制）` }),
@@ -1655,8 +2227,8 @@ document.getElementById('gm-force-btn').addEventListener('click', async () => {
 
 // GM clear messages
 document.getElementById('gm-clear-msgs').addEventListener('click', async () => {
-    if (!confirm('确定清空对话历史？系统提示将保留。')) return;
-    await fetch('/api/session/dice-result', {
+    if (!await showConfirm('确定清空对话历史？系统提示将保留。')) return;
+    await fetch(API_BASE + '/api/session/dice-result', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ result: '[系统] 对话历史已被GM清空' }),
@@ -1664,3 +2236,5 @@ document.getElementById('gm-clear-msgs').addEventListener('click', async () => {
     chatMessages.innerHTML = '';
     addMessage('对话历史已清空（系统提示保留）', 'system');
 });
+
+restoreCurrentSession();
